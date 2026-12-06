@@ -1,5 +1,10 @@
-import EmptyState from "@/components/molecules/EmptyState";
+import { Suspense } from 'react';
+import InvoicePaper from '@/components/organisms/invoice/InvoicePaper';
 
 export default function InvoicePage() {
-  return <EmptyState title="الفاتورة" description="قيد الإنشاء" />;
+  return (
+    <Suspense fallback={<div className="p-6 text-sm">Loading...</div>}>
+      <InvoicePaper />
+    </Suspense>
+  );
 }

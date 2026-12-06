@@ -15,3 +15,11 @@ export interface Appointment {
   status: AppointmentStatus;
   startedAt: string | null; // ISO من السيرفر
 }
+export type CreateAppointmentData = Pick<
+  Appointment,
+  | "time"
+  | "patientId"
+  | "patientName"
+  | "patientNationalId"
+  | "doctorId"
+>;

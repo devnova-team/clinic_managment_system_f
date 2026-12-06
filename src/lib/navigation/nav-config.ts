@@ -6,9 +6,9 @@ export type Role = 'owner' | 'reception' | 'doctor';
 
 export type NavItem = {
   href: string;
-  labelKey: string;   // مفتاح الترجمة
+  labelKey: string;   
   icon: IconName;
-  match: string;      // بادئة الـ route اللي بتفعّل العنصر
+  match: string;    
 };
 
 export const NAV: Record<Role, NavItem[]> = {
@@ -25,7 +25,7 @@ export const NAV: Record<Role, NavItem[]> = {
   ],
   owner: [
     { href: '/owner', labelKey: 'nav_dash', icon: 'grid', match: '/owner' },
-    // { href: '/profile',   labelKey: 'nav_profile', icon: 'user', match: '/profile' },
+    { href: '/profile',   labelKey: 'nav_profile', icon: 'user', match: '/profile' },
   ],
 };
 

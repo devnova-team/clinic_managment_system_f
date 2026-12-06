@@ -26,7 +26,7 @@ export default function DashboardPage() {
         <div className="mx-auto flex w-full max-w-[1200px] flex-col gap-6">
           {/* 1. Header with Filter */}
 
-          <Header title={"Owner " + t("nav_dash")} subtitle={t("do_sub")} />
+          <Header title={t("nav_dash")} subtitle={t("do_sub")} />
           <TimeRangeFilter onChange={handleRangeChange} />
 
           {/* 2. Top Statistics Cards */}
