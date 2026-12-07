@@ -21,7 +21,7 @@ export default function Sidebar() {
     await logout();
     router.replace("/login");
   }
-
+console.log("Sidebar translation:", t("navigation"));
   return (
     <aside className="sticky top-0 flex h-screen flex-col gap-[22px] overflow-auto bg-rail px-4 py-[26px] text-rail-ink max-[900px]:static max-[900px]:h-auto max-[900px]:flex-row max-[900px]:flex-wrap max-[900px]:items-center">
       <div className="flex items-center gap-3">

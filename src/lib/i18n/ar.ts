@@ -132,4 +132,51 @@ export const ar: Record<string, string> = {
 
   daily_queue: "طابور اليوم",
   appointments_label: "مواعيد",
+}
+
+export type Locale = 'en' | 'ar';
+
+export const billingDictionary = {
+  ar: {
+    dir: 'rtl' as const,
+    header: {
+      title: 'الفواتير والحسابات',
+      subtitle: 'إدارة الفواتير والمبالغ المستردة',
+      dateLabel: 'الثلاثاء، ٢٧ أكتوبر ٢٠٢٦',
+    },
+    cards: {
+      collected: 'إجمالي المحصّل',
+      invoices: 'عدد الفواتير',
+      refundsPending: 'استردادات معلّقة',
+      currency: 'ج.م',
+    },
+    table: {
+      invoice: 'رقم الفاتورة',
+      patientName: 'اسم المريض',
+      doctor: 'الطبيب',
+      time: 'الوقت',
+      amount: 'المبلغ',
+      status: 'الحالة',
+      currency: 'ج.م',
+      statusLabels: {
+        Paid: 'مدفوعة',
+        'Refund due': 'مستحق الاسترداد',
+        Refunded: 'تم الاسترداد',
+      },
+      actions: {
+        view: 'عرض',
+        refundPatient: 'ردّ المبلغ',
+      },
+    },
+    alerts: {
+      invoiceDetails: (inv: {
+        invoiceNumber: string;
+        patientName: string;
+        doctor: string;
+        amount: number;
+      }) =>
+        `رقم الفاتورة: ${inv.invoiceNumber}\nالمريض: ${inv.patientName}\nالطبيب: ${inv.doctor}\nالمبلغ: ${inv.amount} ج.م`,
+    },
+  },
 };
+ 

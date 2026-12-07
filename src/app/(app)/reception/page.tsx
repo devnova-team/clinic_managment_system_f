@@ -1,5 +1,5 @@
-import EmptyState from "@/components/molecules/EmptyState";
+import ReceptionPageContent from "@/components/organisms/reception/ReceptionPageContent";
 
 export default function ReceptionPage() {
-  return <EmptyState title="الحجز والاستقبال" description="قيد الإنشاء" />;
+  return <ReceptionPageContent />;
 }

@@ -1,17 +1,19 @@
+
 "use client";
 
 import { useState, useEffect } from "react";
 
+export type UserRole = "owner" | "reception" | "doctor";
 
 export type CurrentUser = {
   id: string;
   name: string;
-  role: "owner" | "reception" | "doctor";
+  role: UserRole;
   syndicateNo?: string;
   specialtyKey?: string;
 };
 
-// مؤقت لحد ما يتوصل الـ auth الحقيقي
+// المستخدم الافتراضي أثناء التطوير
 const MOCK_USER: CurrentUser = {
   id: "amr",
   name: "Dr. Amr Hassan",
@@ -20,26 +22,39 @@ const MOCK_USER: CurrentUser = {
   specialtyKey: "sp_amr",
 };
 
-const ROLE_NAMES: Record<CurrentUser["role"], string> = {
-  owner: "Dr. Amr Hassan",
-  reception: "Sara Mohamed",
-  doctor: "Dr. Layla Samir",
+const ROLE_USERS: Record<UserRole, CurrentUser> = {
+  owner: {
+    id: "owner-1",
+    name: "Karim Nabil",
+    role: "owner",
+  },
+
+  reception: {
+    id: "reception-1",
+    name: "Sara Mohamed",
+    role: "reception",
+  },
+
+  doctor: MOCK_USER,
 };
 
+const VALID_ROLES: UserRole[] = ["owner", "reception", "doctor"];
+
 export function useCurrentUser(): CurrentUser {
- const [user, setUser] = useState<CurrentUser>(MOCK_USER);
+  const [user, setUser] = useState<CurrentUser>(MOCK_USER);
 
   useEffect(() => {
-    const previewRole = localStorage.getItem(
-      "preview-role"
-    ) as CurrentUser["role"] | null;
+    const savedRole = localStorage.getItem("preview-role");
+
+    const previewRole = VALID_ROLES.find(
+      (role) => role === savedRole
+    );
 
     if (previewRole) {
-      setUser({
-        ...MOCK_USER,
-        role: previewRole,
-        name: ROLE_NAMES[previewRole],
-      });
+      setUser(ROLE_USERS[previewRole]);
+    } else {
+      localStorage.removeItem("preview-role");
+      setUser(MOCK_USER);
     }
   }, []);
 

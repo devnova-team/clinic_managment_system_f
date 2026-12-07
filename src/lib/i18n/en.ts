@@ -138,4 +138,49 @@ export const en: Record<string, string> = {
 
   daily_queue: "Daily Queue",
   appointments_label: "appointments",
+}
+export type Locale = 'en' | 'ar';
+
+export const billingDictionary = {
+  en: {
+    dir: 'ltr' as const,
+    header: {
+      title: 'Billing',
+      subtitle: 'Invoices and refunds',
+      dateLabel: 'Tue, 27 Oct 2026',
+    },
+    cards: {
+      collected: 'COLLECTED',
+      invoices: 'INVOICES',
+      refundsPending: 'REFUNDS PENDING',
+      currency: 'EGP',
+    },
+    table: {
+      invoice: 'INVOICE',
+      patientName: 'PATIENT NAME',
+      doctor: 'DOCTOR',
+      time: 'TIME',
+      amount: 'AMOUNT',
+      status: 'STATUS',
+      currency: 'EGP',
+      statusLabels: {
+        Paid: 'Paid',
+        'Refund due': 'Refund due',
+        Refunded: 'Refunded',
+      },
+      actions: {
+        view: 'View',
+        refundPatient: 'Refund patient',
+      },
+    },
+    alerts: {
+      invoiceDetails: (inv: {
+        invoiceNumber: string;
+        patientName: string;
+        doctor: string;
+        amount: number;
+      }) =>
+        `Invoice: ${inv.invoiceNumber}\nPatient: ${inv.patientName}\nDoctor: ${inv.doctor}\nAmount: ${inv.amount} EGP`,
+    },
+  }
 };
