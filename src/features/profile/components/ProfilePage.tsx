@@ -1,8 +1,12 @@
-
 "use client";
 
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useCurrentUser } from "@/features/auth/hooks/useCurrentUser";
+import {
+  getMyProfile,
+  updateMyProfile,
+} from "@/features/profile/services/profile.service";
+import { ApiError } from "@/services/api";
 
 import {
   FiActivity,
@@ -30,22 +34,10 @@ import type {
   ProfileUser,
 } from "@/features/profile/types/profile.types";
 
-const initialUsers: Record<ProfileRole, ProfileUser> = {
-  reception: {
-    name: "Nada Salem",
-    nationalId: "29208120105432",
-    email: "nada.salem@myclinic.example",
-  },
-  doctor: {
-    name: "Dr. Amr Hassan",
-    nationalId: "28506150104321",
-    email: "amr.hassan@myclinic.example",
-  },
-  owner: {
-    name: "Karim Nabil",
-    nationalId: "28907100101010",
-    email: "karim.nabil@myclinic.example",
-  },
+const emptyUser: ProfileUser = {
+  name: "",
+  nationalId: "",
+  email: "",
 };
 
 const accessIcons = {
@@ -58,40 +50,81 @@ const accessIcons = {
 };
 
 function getInitials(name: string) {
-  return name
+  const value = name
     .replace(/^Dr\.\s*/i, "")
     .trim()
     .split(/\s+/)
+    .filter(Boolean)
     .slice(0, 2)
     .map((part) => part.charAt(0))
     .join("")
     .toUpperCase();
+
+  return value || "--";
 }
 
 export function ProfilePage() {
-  // قراءة دور المستخدم الحالي بدل افتراض أنه موظف استقبال
   const { role } = useCurrentUser();
 
   const [language, setLanguage] = useState<ProfileLanguage>("en");
+  const [profile, setProfile] = useState<ProfileUser | null>(null);
+  const [profileRole, setProfileRole] = useState<ProfileRole | null>(null);
+  const [draft, setDraft] = useState<ProfileUser>(emptyUser);
 
-  const [users, setUsers] =
-    useState<Record<ProfileRole, ProfileUser>>(initialUsers);
-
+  const [isLoading, setIsLoading] = useState(true);
+  const [isSaving, setIsSaving] = useState(false);
   const [isEditing, setIsEditing] = useState(false);
   const [newPassword, setNewPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [notice, setNotice] = useState("");
+  const [errorMessage, setErrorMessage] = useState("");
 
   const t = profileTranslations[language];
   const isArabic = language === "ar";
+  const activeRole: ProfileRole = profileRole ?? role;
+  const activeUser = profile ?? emptyUser;
 
-  const activeUser = users[role];
+  const loadProfile = useCallback(
+    async (signal?: AbortSignal) => {
+      setIsLoading(true);
+      setErrorMessage("");
 
-  const [draft, setDraft] = useState<ProfileUser>(activeUser);
+      try {
+        const data = await getMyProfile(signal);
+        const loadedUser: ProfileUser = {
+          name: data.name ?? "",
+          nationalId: data.nationalId ?? "",
+          email: data.email ?? "",
+        };
 
-  const initials = getInitials(
-    isEditing ? draft.name : activeUser.name
+        setProfile(loadedUser);
+        setDraft(loadedUser);
+        if (data.role) setProfileRole(data.role);
+      } catch (error) {
+        if (error instanceof DOMException && error.name === "AbortError") {
+          return;
+        }
+        setErrorMessage(
+          error instanceof ApiError
+            ? error.message
+            : isArabic
+              ? "تعذّر الاتصال بالخادم لتحميل بيانات الملف الشخصي."
+              : "Could not reach the server to load profile data."
+        );
+      } finally {
+        if (!signal?.aborted) {
+          setIsLoading(false);
+        }
+      }
+    },
+    [isArabic]
   );
+
+useEffect(() => {
+  void loadProfile();
+}, [loadProfile]);
+
+  const initials = getInitials(isEditing ? draft.name : activeUser.name);
 
   const formattedDate = useMemo(
     () =>
@@ -105,10 +138,12 @@ export function ProfilePage() {
   );
 
   const startEditing = () => {
-    setDraft(activeUser);
+    if (!profile) return;
+    setDraft(profile);
     setNewPassword("");
     setIsEditing(true);
     setNotice("");
+    setErrorMessage("");
   };
 
   const cancelEditing = () => {
@@ -116,31 +151,70 @@ export function ProfilePage() {
     setNewPassword("");
     setIsEditing(false);
     setShowPassword(false);
+    setErrorMessage("");
   };
 
-  const saveProfile = () => {
-    setUsers((current) => ({
-      ...current,
-      [role]: draft,
-    }));
+  const saveProfile = async () => {
+    if (!profile || isSaving) return;
 
-    setIsEditing(false);
-    setNewPassword("");
-    setShowPassword(false);
-    setNotice(t.saveSuccess);
+    setNotice("");
+    setErrorMessage("");
+
+    if (newPassword.length > 0 && newPassword.length < 8) {
+      setErrorMessage(
+        isArabic
+          ? "كلمة المرور الجديدة يجب أن لا تقل عن 8 أحرف."
+          : "New password must be at least 8 characters."
+      );
+      return;
+    }
+
+    setIsSaving(true);
+
+    try {
+      const payload = {
+        name: draft.name.trim(),
+        nationalId: draft.nationalId.trim(),
+        email: draft.email.trim(),
+        ...(newPassword.length > 0 ? { password: newPassword } : {}),
+      };
+
+      const updated = await updateMyProfile(payload);
+      const nextUser: ProfileUser = {
+        name: updated?.name ?? payload.name,
+        nationalId: updated?.nationalId ?? payload.nationalId,
+        email: updated?.email ?? payload.email,
+      };
+
+      setProfile(nextUser);
+      setDraft(nextUser);
+      if (updated?.role) setProfileRole(updated.role);
+
+      setIsEditing(false);
+      setNewPassword("");
+      setShowPassword(false);
+      setNotice(updated?.message || t.saveSuccess);
+    } catch (error) {
+      setErrorMessage(
+        error instanceof ApiError
+          ? error.message
+          : isArabic
+            ? "تعذّر حفظ التغييرات. تحققي من الاتصال بالخادم."
+            : "Could not save changes. Please check your connection."
+      );
+    } finally {
+      setIsSaving(false);
+    }
   };
 
-  const updateDraft = (
-    field: keyof ProfileUser,
-    value: string
-  ) => {
+  const updateDraft = (field: keyof ProfileUser, value: string) => {
     setDraft((current) => ({
       ...current,
       [field]: value,
     }));
   };
 
-  const accessKeys = profileAccessByRole[role];
+  const accessKeys = profileAccessByRole[activeRole];
 
   return (
     <div
@@ -153,9 +227,7 @@ export function ProfilePage() {
           <h1 className="text-2xl font-extrabold tracking-tight text-ink sm:text-3xl">
             {t.pageTitle}
           </h1>
-          <p className="mt-1 text-[13px] text-muted">
-            {t.pageSubtitle}
-          </p>
+          <p className="mt-1 text-[13px] text-muted">{t.pageSubtitle}</p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -203,11 +275,17 @@ export function ProfilePage() {
 
         <div className="min-w-0 flex-1">
           <h2 className="truncate text-lg font-extrabold sm:text-xl">
-            {isEditing ? draft.name || activeUser.name : activeUser.name}
+            {isLoading
+              ? isArabic
+                ? "جاري التحميل..."
+                : "Loading..."
+              : isEditing
+                ? draft.name || activeUser.name
+                : activeUser.name || "—"}
           </h2>
 
           <span className="mt-1 inline-flex rounded-full bg-surface px-2.5 py-1 text-[10px] font-bold text-ink">
-            {t.roles[role]}
+            {t.roles[activeRole]}
           </span>
         </div>
 
@@ -217,7 +295,8 @@ export function ProfilePage() {
               <button
                 type="button"
                 onClick={cancelEditing}
-                className="inline-flex min-h-9 items-center justify-center gap-2 rounded-lg border border-white/20 px-3 py-1.5 text-xs font-bold text-white transition hover:bg-white/10"
+                disabled={isSaving}
+                className="inline-flex min-h-9 items-center justify-center gap-2 rounded-lg border border-white/20 px-3 py-1.5 text-xs font-bold text-white transition hover:bg-white/10 disabled:opacity-60"
               >
                 <FiX size={16} />
                 {t.cancel}
@@ -226,17 +305,23 @@ export function ProfilePage() {
               <button
                 type="button"
                 onClick={saveProfile}
-                className="inline-flex min-h-9 items-center justify-center gap-2 rounded-lg bg-mint px-3 py-1.5 text-xs font-bold text-mint-ink shadow-sm transition hover:brightness-95"
+                disabled={isSaving}
+                className="inline-flex min-h-9 items-center justify-center gap-2 rounded-lg bg-mint px-3 py-1.5 text-xs font-bold text-mint-ink shadow-sm transition hover:brightness-95 disabled:cursor-not-allowed disabled:opacity-60"
               >
                 <FiCheck size={16} />
-                {t.saveChanges}
+                {isSaving
+                  ? isArabic
+                    ? "جاري الحفظ..."
+                    : "Saving..."
+                  : t.saveChanges}
               </button>
             </>
           ) : (
             <button
               type="button"
               onClick={startEditing}
-              className="inline-flex min-h-9 items-center justify-center gap-2 rounded-lg bg-mint px-3 py-1.5 text-xs font-bold text-mint-ink shadow-sm transition hover:brightness-95"
+              disabled={isLoading || !profile}
+              className="inline-flex min-h-9 items-center justify-center gap-2 rounded-lg bg-mint px-3 py-1.5 text-xs font-bold text-mint-ink shadow-sm transition hover:brightness-95 disabled:cursor-not-allowed disabled:opacity-60"
             >
               <FiEdit2 size={16} />
               {t.editProfile}
@@ -259,10 +344,8 @@ export function ProfilePage() {
 
               <input
                 value={isEditing ? draft.name : activeUser.name}
-                onChange={(event) =>
-                  updateDraft("name", event.target.value)
-                }
-                readOnly={!isEditing}
+                onChange={(event) => updateDraft("name", event.target.value)}
+                readOnly={!isEditing || isSaving}
                 autoComplete="name"
                 className="min-h-10 w-full rounded-lg border border-line bg-bg px-2.5 py-2 text-xs text-ink outline-none transition placeholder:text-muted/60 focus:border-brand focus:ring-2 focus:ring-mint/20 read-only:cursor-default"
               />
@@ -278,7 +361,7 @@ export function ProfilePage() {
                 onChange={(event) =>
                   updateDraft("nationalId", event.target.value)
                 }
-                readOnly={!isEditing}
+                readOnly={!isEditing || isSaving}
                 inputMode="numeric"
                 autoComplete="off"
                 dir="ltr"
@@ -294,10 +377,8 @@ export function ProfilePage() {
               <input
                 type="email"
                 value={isEditing ? draft.email : activeUser.email}
-                onChange={(event) =>
-                  updateDraft("email", event.target.value)
-                }
-                readOnly={!isEditing}
+                onChange={(event) => updateDraft("email", event.target.value)}
+                readOnly={!isEditing || isSaving}
                 autoComplete="email"
                 dir="ltr"
                 className="min-h-10 w-full rounded-lg border border-line bg-bg px-2.5 py-2 text-start text-xs text-ink outline-none transition focus:border-brand focus:ring-2 focus:ring-mint/20 read-only:cursor-default"
@@ -318,22 +399,17 @@ export function ProfilePage() {
                     id="profile-new-password"
                     type={showPassword ? "text" : "password"}
                     value={newPassword}
-                    onChange={(event) =>
-                      setNewPassword(event.target.value)
-                    }
+                    onChange={(event) => setNewPassword(event.target.value)}
+                    disabled={isSaving}
                     placeholder={t.passwordPlaceholder}
                     autoComplete="new-password"
-                    className="min-h-10 w-full rounded-lg border border-line bg-bg px-2.5 py-2 pe-10 text-xs text-ink outline-none transition placeholder:text-muted/60 focus:border-brand focus:ring-2 focus:ring-mint/20"
+                    className="min-h-10 w-full rounded-lg border border-line bg-bg px-2.5 py-2 pe-10 text-xs text-ink outline-none transition placeholder:text-muted/60 focus:border-brand focus:ring-2 focus:ring-mint/20 disabled:opacity-60"
                   />
 
                   <button
                     type="button"
-                    onClick={() =>
-                      setShowPassword((visible) => !visible)
-                    }
-                    aria-label={
-                      showPassword ? "Hide password" : "Show password"
-                    }
+                    onClick={() => setShowPassword((visible) => !visible)}
+                    aria-label={showPassword ? "Hide password" : "Show password"}
                     className="absolute inset-y-0 end-2 grid w-8 place-items-center text-muted hover:text-ink"
                   >
                     {showPassword ? (
@@ -359,13 +435,8 @@ export function ProfilePage() {
         </section>
 
         <section className="rounded-2xl border border-line bg-surface p-4 shadow-card sm:p-5">
-          <h2 className="text-sm font-extrabold text-ink">
-            {t.accessTitle}
-          </h2>
-
-          <p className="mt-1 text-[11px] text-muted">
-            {t.accessSubtitle}
-          </p>
+          <h2 className="text-sm font-extrabold text-ink">{t.accessTitle}</h2>
+          <p className="mt-1 text-[11px] text-muted">{t.accessSubtitle}</p>
 
           <ul className="mt-3 space-y-1.5">
             {accessKeys.map((key) => {
@@ -383,6 +454,25 @@ export function ProfilePage() {
           </ul>
         </section>
       </div>
+
+      {errorMessage && (
+        <div
+          role="alert"
+          className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-danger bg-danger/10 px-4 py-3 text-sm text-danger"
+        >
+          <span>{errorMessage}</span>
+
+          {!profile && (
+            <button
+              type="button"
+              onClick={() => void loadProfile()}
+              className="rounded-lg border border-danger/40 px-3 py-1 text-xs font-bold hover:bg-danger/10"
+            >
+              {isArabic ? "إعادة المحاولة" : "Retry"}
+            </button>
+          )}
+        </div>
+      )}
 
       {notice && (
         <div

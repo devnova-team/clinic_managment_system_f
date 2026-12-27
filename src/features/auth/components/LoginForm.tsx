@@ -3,7 +3,14 @@
 import React, { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { LoginCredentials } from "../types/auth.types";
+import { login } from "../services/auth.service";
+import type { LoginCredentials, UserRole } from "../types/auth.types";
+
+const ROLE_ROUTES: Record<UserRole, string> = {
+  owner: "/owner",
+  doctor: "/dashboard",
+  reception: "/reception",
+};
 
 export const LoginForm: React.FC = () => {
   const router = useRouter();
@@ -25,12 +32,29 @@ export const LoginForm: React.FC = () => {
     setIsLoading(true);
 
     try {
-      // هنا يتم استدعاء auth.service.ts لاحقاً
-      // await authService.login(formData);
-      console.log("Logging in with:", formData);
-      router.push("/reception"); // أو التوجيه حسب الصلاحية
+      const response = await login({
+        identifier: formData.identifier.trim(),
+        password: formData.password,
+      });
+
+      if (response.user.requiresMfa) {
+        setError(
+          "MFA verification is required for this account, and the MFA page is not configured yet."
+        );
+        return;
+      }
+
+      localStorage.setItem("session", JSON.stringify(response));
+      localStorage.removeItem("preview-role");
+      window.dispatchEvent(new Event("session-changed"));
+
+      router.push(ROLE_ROUTES[response.user.role] ?? "/dashboard");
     } catch (err) {
-      setError("Invalid email/username or password.");
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Invalid email/username or password."
+      );
     } finally {
       setIsLoading(false);
     }

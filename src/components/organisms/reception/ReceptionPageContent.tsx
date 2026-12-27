@@ -1,145 +1,69 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import ReceptionHeader from './ReceptionHeader';
-import { createInvoiceFromBooking } from '@/features/invoice/services/invoice.service';
-
-interface Patient {
-  id: string;
-  initials: string;
-  name: string;
-  nationalId: string;
-  lastVisit: string | null;
-  avatarTone: string;
-}
-
-interface Doctor {
-  id: number;
-  initials: string;
-  name: string;
-  specialty: string;
-  fee: number;
-  avatarBg: string;
-}
+import { Modal } from '../../../components/organisms/Modal'; 
+import { ApiError } from '@/services/api';
+import {
+  createAppointment,
+  createPatient,
+  getDoctors,
+  getRecentPatients,
+  searchPatientsByNationalId,
+  type DoctorOption,
+  type PatientRecord,
+} from '../../../features/reception/services/reception.service';
 
 interface DateOption {
   day: string;
   date: string;
   fullLabel: string;
+  iso: string; // YYYY-MM-DD
 }
 
-const INITIAL_PATIENTS: Patient[] = [
-  {
-    id: '1',
-    initials: 'MH',
-    name: 'Mariam Hassan',
-    nationalId: '29803150101234',
-    lastVisit: '02 Sep 2026',
-    avatarTone: 'bg-[#FDE3B4] text-[#6B4200]',
-  },
-  {
-    id: '2',
-    initials: 'OK',
-    name: 'Omar Khaled',
-    nationalId: '29512200102345',
-    lastVisit: '18 Jul 2026',
-    avatarTone: 'bg-[#D3F1EC] text-[#0B4D46]',
-  },
-  {
-    id: '3',
-    initials: 'NA',
-    name: 'Nour Ali',
-    nationalId: '30001010103456',
-    lastVisit: null,
-    avatarTone: 'bg-[#E0DCF8] text-[#33307A]',
-  },
-  {
-    id: '4',
-    initials: 'YA',
-    name: 'Youssef Adel',
-    nationalId: '29707120104567',
-    lastVisit: '11 Aug 2026',
-    avatarTone: 'bg-[#F8D9D7] text-[#7D211D]',
-  },
-  {
-    id: '5',
-    initials: 'SI',
-    name: 'Salma Ibrahim',
-    nationalId: '30204250105678',
-    lastVisit: '27 Sep 2026',
-    avatarTone: 'bg-[#DCEBD2] text-[#2F4A25]',
-  },
-  {
-    id: '6',
-    initials: 'HM',
-    name: 'Hana Mostafa',
-    nationalId: '29909090106789',
-    lastVisit: '05 Oct 2026',
-    avatarTone: 'bg-[#BFEEE6] text-[#0B4D46]',
-  },
-  {
-    id: '7',
-    initials: 'TS',
-    name: 'Tarek Samy',
-    nationalId: '29406060107890',
-    lastVisit: '21 Sep 2026',
-    avatarTone: 'bg-[#FDE3B4] text-[#6B4200]',
-  },
-  {
-    id: '8',
-    initials: 'DF',
-    name: 'Dina Farouk',
-    nationalId: '30105050108901',
-    lastVisit: '14 Oct 2026',
-    avatarTone: 'bg-[#D3F1EC] text-[#0B4D46]',
-  },
+const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const MONTHS = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
 ];
 
-const DOCTORS: Doctor[] = [
-  {
-    id: 1,
-    initials: 'AH',
-    name: 'Dr. Amr Hassan',
-    specialty: 'General Medicine',
-    fee: 300,
-    avatarBg: 'bg-teal-100 text-teal-800',
-  },
-  {
-    id: 2,
-    initials: 'SN',
-    name: 'Dr. Sara Nabil',
-    specialty: 'Dermatology',
-    fee: 350,
-    avatarBg: 'bg-indigo-100 text-indigo-700',
-  },
-  {
-    id: 3,
-    initials: 'KF',
-    name: 'Dr. Khaled Fawzy',
-    specialty: 'Orthopedics',
-    fee: 400,
-    avatarBg: 'bg-rose-100 text-rose-700',
-  },
-  {
-    id: 4,
-    initials: 'MA',
-    name: 'Dr. Mona Adel',
-    specialty: 'Gynecology',
-    fee: 350,
-    avatarBg: 'bg-lime-100 text-lime-800',
-  },
-];
+function buildUpcomingDates(count = 7): DateOption[] {
+  const start = new Date();
+  start.setHours(0, 0, 0, 0);
 
-const DATES: DateOption[] = [
-  { day: 'Tue', date: '27', fullLabel: '27 Oct' },
-  { day: 'Wed', date: '28', fullLabel: '28 Oct' },
-  { day: 'Thu', date: '29', fullLabel: '29 Oct' },
-  { day: 'Fri', date: '30', fullLabel: '30 Oct' },
-  { day: 'Sat', date: '31', fullLabel: '31 Oct' },
-  { day: 'Sun', date: '1', fullLabel: '1 Nov' },
-  { day: 'Mon', date: '2', fullLabel: '2 Nov' },
-];
+  return Array.from({ length: count }, (_, idx) => {
+    const current = new Date(start);
+    current.setDate(start.getDate() + idx);
+
+    const year = current.getFullYear();
+    const monthNum = String(current.getMonth() + 1).padStart(2, '0');
+    const dayNum = String(current.getDate()).padStart(2, '0');
+
+    return {
+      day: WEEKDAYS[current.getDay()],
+      date: String(current.getDate()),
+      fullLabel: `${current.getDate()} ${MONTHS[current.getMonth()]}`,
+      iso: `${year}-${monthNum}-${dayNum}`,
+    };
+  });
+}
+
+function getErrorMessage(error: unknown, fallback: string): string {
+  if (error instanceof ApiError) return error.message;
+  if (error instanceof Error && error.message) return error.message;
+  return fallback;
+}
 
 const TIME_SLOTS = [
   '09:00',
@@ -157,15 +81,93 @@ export default function ReceptionPageContent() {
   const router = useRouter();
 
   // Patients & Search state
-  const [patients] = useState<Patient[]>(INITIAL_PATIENTS);
+  const [patients, setPatients] = useState<PatientRecord[]>([]);
+  const [isLoadingPatients, setIsLoadingPatients] = useState(true);
+  const [patientsError, setPatientsError] = useState<string | null>(null);
+
   const [searchId, setSearchId] = useState('');
-  const [selectedPatientId, setSelectedPatientId] = useState<string>('3');
+  const [searchResults, setSearchResults] = useState<PatientRecord[] | null>(null);
+  const [isSearching, setIsSearching] = useState(false);
+  const [searchError, setSearchError] = useState<string | null>(null);
+  const [selectedPatientId, setSelectedPatientId] = useState<string | null>(null);
+
+  // New Patient Modal state
+  const [isNewPatientOpen, setIsNewPatientOpen] = useState(false);
+  const [isCreatingPatient, setIsCreatingPatient] = useState(false);
+  const [newPatientError, setNewPatientError] = useState<string | null>(null);
+  const [newPatientForm, setNewPatientForm] = useState({
+    fullName: '',
+    nationalId: '',
+    phone: '',
+    age: '',
+    gender: 'male' as 'male' | 'female',
+    address: '',
+  });
+
+  // Doctors state
+  const [doctors, setDoctors] = useState<DoctorOption[]>([]);
+  const [isLoadingDoctors, setIsLoadingDoctors] = useState(true);
+  const [doctorsError, setDoctorsError] = useState<string | null>(null);
 
   // Appointment state
-  const [selectedDoctor, setSelectedDoctor] = useState<Doctor>(DOCTORS[0]);
-  const [selectedDate, setSelectedDate] = useState<DateOption>(DATES[0]);
+  const [dates, setDates] = useState<DateOption[]>([]);
+  const [selectedDoctor, setSelectedDoctor] = useState<DoctorOption | null>(null);
+  const [selectedDate, setSelectedDate] = useState<DateOption | null>(null);
   const [selectedTime, setSelectedTime] = useState<string>('10:30');
-  const [consultationFee, setConsultationFee] = useState<number>(DOCTORS[0].fee);
+  const [consultationFee, setConsultationFee] = useState<number>(0);
+
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [bookingError, setBookingError] = useState<string | null>(null);
+
+  // Dynamic dates (built client-side to prevent SSR hydration mismatch)
+  useEffect(() => {
+    const upcoming = buildUpcomingDates(7);
+    setDates(upcoming);
+    setSelectedDate(upcoming[0] ?? null);
+  }, []);
+
+  const loadPatients = useCallback(async () => {
+    setIsLoadingPatients(true);
+    setPatientsError(null);
+    try {
+      const list = await getRecentPatients();
+      setPatients(list);
+      setSelectedPatientId((prev) => prev ?? list[0]?.id ?? null);
+    } catch (error) {
+      setPatientsError(getErrorMessage(error, 'Failed to load recent patients.'));
+    } finally {
+      setIsLoadingPatients(false);
+    }
+  }, []);
+
+  const loadDoctors = useCallback(async () => {
+    setIsLoadingDoctors(true);
+    setDoctorsError(null);
+    try {
+      const list = await getDoctors();
+      setDoctors(list);
+      if (list.length > 0) {
+        setSelectedDoctor((prev) => {
+          const existing = prev ? list.find((d) => d.id === prev.id) : undefined;
+          const next = existing ?? list[0];
+          setConsultationFee(next.fee);
+          return next;
+        });
+      } else {
+        setSelectedDoctor(null);
+        setConsultationFee(0);
+      }
+    } catch (error) {
+      setDoctorsError(getErrorMessage(error, 'Failed to load doctors.'));
+    } finally {
+      setIsLoadingDoctors(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadPatients();
+    void loadDoctors();
+  }, [loadPatients, loadDoctors]);
 
   // Search validation
   const length = searchId.length;
@@ -173,65 +175,185 @@ export default function ReceptionPageContent() {
   const isTooLong = length > 14;
   const isExact14 = length === 14;
 
+  // Query backend only when exactly 14 digits are entered
+  useEffect(() => {
+    if (!isExact14) {
+      setSearchResults(null);
+      setSearchError(null);
+      setIsSearching(false);
+      return;
+    }
+
+    let active = true;
+    setIsSearching(true);
+    setSearchError(null);
+
+    searchPatientsByNationalId(searchId)
+      .then((results) => {
+        if (!active) return;
+        setSearchResults(results);
+        if (results.length === 1) {
+          setSelectedPatientId(results[0].id);
+        }
+      })
+      .catch((error) => {
+        if (!active) return;
+        setSearchResults([]);
+        setSearchError(getErrorMessage(error, 'Failed to search patients.'));
+      })
+      .finally(() => {
+        if (active) setIsSearching(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [searchId, isExact14]);
+
   const handleSearchChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const digitsOnly = e.target.value.replace(/\D/g, '');
     setSearchId(digitsOnly);
+  };
 
-    if (digitsOnly.length === 14) {
-      const match = patients.find((p) => p.nationalId === digitsOnly);
-      if (match) {
-        setSelectedPatientId(match.id);
-      }
+  const displayedPatients = useMemo(() => {
+    if (isExact14) return searchResults ?? [];
+    return patients;
+  }, [isExact14, searchResults, patients]);
+
+  const activePatient = useMemo(() => {
+    const pool = [...(searchResults ?? []), ...patients];
+    if (!selectedPatientId) return null;
+    return pool.find((p) => p.id === selectedPatientId) ?? null;
+  }, [patients, searchResults, selectedPatientId]);
+
+  const openNewPatientModal = () => {
+    setNewPatientError(null);
+    setNewPatientForm({
+      fullName: '',
+      nationalId: searchId.slice(0, 14),
+      phone: '',
+      age: '',
+      gender: 'male',
+      address: '',
+    });
+    setIsNewPatientOpen(true);
+  };
+
+  const handleNewPatientField = (
+    event: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>
+  ) => {
+    const { name, value } = event.target;
+    setNewPatientForm((current) => ({
+      ...current,
+      [name]: name === 'nationalId' ? value.replace(/\D/g, '').slice(0, 14) : value,
+    }));
+    setNewPatientError(null);
+  };
+
+  const handleCreatePatient = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setNewPatientError(null);
+
+    const trimmedName = newPatientForm.fullName.trim();
+    const trimmedNationalId = newPatientForm.nationalId.trim();
+    const trimmedPhone = newPatientForm.phone.trim();
+    const parsedAge = Number(newPatientForm.age);
+
+    if (!trimmedName || !trimmedNationalId || !trimmedPhone || !newPatientForm.age) {
+      setNewPatientError('Please complete all required fields.');
+      return;
+    }
+
+    if (!/^\d{14}$/.test(trimmedNationalId)) {
+      setNewPatientError('National ID must be exactly 14 digits.');
+      return;
+    }
+
+    if (!Number.isFinite(parsedAge) || parsedAge < 1 || parsedAge > 120) {
+      setNewPatientError('Please enter a valid age between 1 and 120.');
+      return;
+    }
+
+    setIsCreatingPatient(true);
+    try {
+      const created = await createPatient({
+        name: trimmedName,
+        nationalId: trimmedNationalId,
+        phone: trimmedPhone,
+        age: parsedAge,
+        gender: newPatientForm.gender,
+        address: newPatientForm.address.trim() || undefined,
+      });
+
+      setPatients((prev) => [created, ...prev.filter((p) => p.id !== created.id)]);
+      setSelectedPatientId(created.id);
+      setSearchId('');
+      setSearchResults(null);
+      setIsNewPatientOpen(false);
+    } catch (error) {
+      setNewPatientError(getErrorMessage(error, 'Failed to register patient.'));
+    } finally {
+      setIsCreatingPatient(false);
     }
   };
 
-  const filteredPatients = useMemo(() => {
-    if (!isExact14) return patients;
-    return patients.filter((p) => p.nationalId === searchId);
-  }, [patients, searchId, isExact14]);
-
-  const activePatient = useMemo(
-    () => patients.find((p) => p.id === selectedPatientId) ?? patients[0],
-    [patients, selectedPatientId]
-  );
-
-  const handleSelectDoctor = (doctor: Doctor) => {
+  const handleSelectDoctor = (doctor: DoctorOption) => {
     setSelectedDoctor(doctor);
     setConsultationFee(doctor.fee);
+    setBookingError(null);
   };
 
-  const handleBookAppointment = () => {
-    if (!activePatient || !selectedDoctor) return;
+  const handleBookAppointment = async () => {
+    setBookingError(null);
 
-    const createdInvoice = createInvoiceFromBooking({
-      patientName: activePatient.name,
-      nationalId: activePatient.nationalId,
-      doctor: selectedDoctor.name,
-      specialty: selectedDoctor.specialty,
-      visitDate: `${selectedDate.fullLabel} 2026`,
-      time: selectedTime,
-      amount: Number(consultationFee) || selectedDoctor.fee,
-      visitType: 'Booked appointment',
-    });
+    if (!activePatient) {
+      setBookingError('Please select a patient first.');
+      return;
+    }
+    if (!selectedDoctor) {
+      setBookingError('Please select a doctor.');
+      return;
+    }
+    if (!selectedDate) {
+      setBookingError('Please select a date.');
+      return;
+    }
+    if (!Number.isFinite(consultationFee) || consultationFee < 0) {
+      setBookingError('Please enter a valid consultation fee.');
+      return;
+    }
 
-    router.push(`/reception/invoices/${createdInvoice.id}`);
+    setIsSubmitting(true);
+    try {
+      const result = await createAppointment({
+        patientId: activePatient.id,
+        doctorId: selectedDoctor.id,
+        date: selectedDate.iso,
+        time: selectedTime,
+        fee: consultationFee,
+      });
+
+      const targetId = result.invoiceId ?? result.id;
+      if (targetId) {
+        router.push(`/reception/invoices/${encodeURIComponent(targetId)}`);
+        return;
+      }
+
+      setBookingError(
+        'Appointment saved, but the server did not return an invoice or appointment ID.'
+      );
+    } catch (error) {
+      setBookingError(getErrorMessage(error, 'Unable to book appointment.'));
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   const handleEmergencyWalkIn = () => {
-    if (!activePatient || !selectedDoctor) return;
-
-    const createdInvoice = createInvoiceFromBooking({
-      patientName: activePatient.name,
-      nationalId: activePatient.nationalId,
-      doctor: selectedDoctor.name,
-      specialty: selectedDoctor.specialty,
-      visitDate: `${selectedDate.fullLabel} 2026`,
-      time: selectedTime,
-      amount: Number(consultationFee) || selectedDoctor.fee,
-      visitType: 'Emergency walk-in',
-    });
-
-    router.push(`/reception/invoices/${createdInvoice.id}`);
+    const params = new URLSearchParams({ type: 'emergency' });
+    if (activePatient?.id) params.set('patientId', activePatient.id);
+    if (selectedDoctor?.id) params.set('doctorId', selectedDoctor.id);
+    router.push(`/billing?${params.toString()}`);
   };
 
   const getInputBorderStyle = () => {
@@ -246,6 +368,16 @@ export default function ReceptionPageContent() {
     }
     return 'border-[#DDE6E4] focus-within:border-[#0D7068] focus-within:ring-2 focus-within:ring-[#0D7068]/15';
   };
+
+  const canBook =
+    !isSubmitting &&
+    !isLoadingDoctors &&
+    Boolean(activePatient) &&
+    Boolean(selectedDoctor) &&
+    Boolean(selectedDate);
+
+  const isTableLoading = isExact14 ? isSearching : isLoadingPatients;
+  const activeTableError = isExact14 ? searchError : patientsError;
 
   return (
     <div className="mx-auto w-full max-w-[1240px] space-y-6 p-4 sm:p-6">
@@ -316,7 +448,7 @@ export default function ReceptionPageContent() {
 
               <button
                 type="button"
-                onClick={() => alert(`Register new patient (${searchId || 'New'})`)}
+                onClick={openNewPatientModal}
                 className="inline-flex shrink-0 items-center justify-center gap-2 rounded-[14px] bg-[#0D7068] px-5 py-3 text-sm font-semibold text-white transition-colors hover:bg-[#0A5A53] active:scale-[0.99] cursor-pointer"
               >
                 <svg
@@ -348,7 +480,7 @@ export default function ReceptionPageContent() {
                   </span>
                 ) : isExact14 ? (
                   <span className="font-medium text-[#0D7068]">
-                    Valid 14-digit National ID.
+                    {isSearching ? 'Searching patient...' : 'Valid 14-digit National ID.'}
                   </span>
                 ) : (
                   <span className="text-[#4B6467]">
@@ -380,10 +512,26 @@ export default function ReceptionPageContent() {
                 {isExact14 ? 'SEARCH RESULT' : 'RECENT PATIENTS'}
               </h2>
               <span className="text-[13px] font-medium text-[#4B6467]">
-                {filteredPatients.length}{' '}
-                {filteredPatients.length === 1 ? 'patient' : 'patients'}
+                {isTableLoading
+                  ? 'Loading...'
+                  : `${displayedPatients.length} ${displayedPatients.length === 1 ? 'patient' : 'patients'}`}
               </span>
             </div>
+
+            {activeTableError && (
+              <div className="mb-4 flex items-center justify-between gap-3 rounded-[14px] border border-rose-200 bg-rose-50 px-4 py-3 text-[13px] text-rose-700">
+                <span>{activeTableError}</span>
+                {!isExact14 && (
+                  <button
+                    type="button"
+                    onClick={() => void loadPatients()}
+                    className="shrink-0 rounded-lg border border-rose-300 bg-white px-3 py-1 text-xs font-bold text-rose-700 hover:bg-rose-100 cursor-pointer"
+                  >
+                    Retry
+                  </button>
+                )}
+              </div>
+            )}
 
             <div className="w-full overflow-x-auto">
               <table className="w-full border-collapse">
@@ -403,19 +551,33 @@ export default function ReceptionPageContent() {
                 </thead>
 
                 <tbody className="divide-y divide-[#DDE6E4]">
-                  {filteredPatients.length === 0 ? (
+                  {isTableLoading ? (
+                    [1, 2, 3, 4].map((row) => (
+                      <tr key={row}>
+                        <td colSpan={4} className="px-3 py-4">
+                          <div className="h-8 w-full animate-pulse rounded-lg bg-slate-100" />
+                        </td>
+                      </tr>
+                    ))
+                  ) : displayedPatients.length === 0 ? (
                     <tr>
                       <td
                         colSpan={4}
                         className="px-3 py-10 text-center text-sm text-[#4B6467]"
                       >
-                        No patient found with this 14-digit National ID. Click{' '}
-                        <strong className="text-[#0B2A2E]">+ New Patient</strong>{' '}
-                        to register.
+                        {isExact14 ? (
+                          <>
+                            No patient found with this 14-digit National ID. Click{' '}
+                            <strong className="text-[#0B2A2E]">+ New Patient</strong>{' '}
+                            to register.
+                          </>
+                        ) : (
+                          'No patients found yet.'
+                        )}
                       </td>
                     </tr>
                   ) : (
-                    filteredPatients.map((patient) => {
+                    displayedPatients.map((patient) => {
                       const isSelected = selectedPatientId === patient.id;
                       return (
                         <tr
@@ -436,7 +598,7 @@ export default function ReceptionPageContent() {
                           </td>
 
                           <td className="whitespace-nowrap px-3 py-3.5 align-middle text-sm font-medium tabular-nums text-[#0B2A2E]">
-                            {patient.nationalId}
+                            {patient.nationalId || '—'}
                           </td>
 
                           <td className="whitespace-nowrap px-3 py-3.5 align-middle text-sm text-[#4B6467]">
@@ -446,7 +608,10 @@ export default function ReceptionPageContent() {
                           <td className="whitespace-nowrap px-3 py-3.5 text-right align-middle">
                             <button
                               type="button"
-                              onClick={() => setSelectedPatientId(patient.id)}
+                              onClick={() => {
+                                setSelectedPatientId(patient.id);
+                                setBookingError(null);
+                              }}
                               className={`inline-flex items-center justify-center rounded-xl px-4 py-2 text-[13px] font-bold transition-all cursor-pointer ${
                                 isSelected
                                   ? 'border border-[#0D7068] bg-[#0D7068] text-white'
@@ -510,7 +675,13 @@ export default function ReceptionPageContent() {
                   d="M5 13l4 4L19 7"
                 />
               </svg>
-              <span className="text-sm font-semibold">{activePatient?.name}</span>
+              <span
+                className={`text-sm font-semibold ${
+                  activePatient ? 'text-[#0B2A2E]' : 'text-slate-500'
+                }`}
+              >
+                {activePatient?.name ?? 'Select a patient first'}
+              </span>
             </div>
           </div>
 
@@ -519,67 +690,95 @@ export default function ReceptionPageContent() {
             <label className="mb-2 block text-[11px] font-semibold uppercase tracking-wider text-slate-500">
               DOCTOR
             </label>
-            <div className="max-h-[210px] space-y-2 overflow-y-auto pr-1">
-              {DOCTORS.map((doctor) => {
-                const isSelected = selectedDoctor.id === doctor.id;
-                return (
+
+            {isLoadingDoctors ? (
+              <div className="space-y-2">
+                {[1, 2, 3].map((item) => (
                   <div
-                    key={doctor.id}
-                    onClick={() => handleSelectDoctor(doctor)}
-                    className={`flex cursor-pointer items-center justify-between rounded-xl border p-3 transition-all ${
-                      isSelected
-                        ? 'border-[#0D7068] bg-[#F4FAF8]'
-                        : 'border-slate-200 bg-white hover:border-slate-300'
-                    }`}
-                  >
-                    <div className="flex items-center gap-3">
-                      <div
-                        className={`flex h-4 w-4 items-center justify-center rounded border transition-colors ${
-                          isSelected
-                            ? 'border-[#0D7068] bg-[#0D7068]'
-                            : 'border-slate-300 bg-white'
-                        }`}
-                      >
-                        {isSelected && (
-                          <svg
-                            className="h-3 w-3 text-white"
-                            fill="none"
-                            viewBox="0 0 24 24"
-                            stroke="currentColor"
-                            strokeWidth={3}
-                          >
-                            <path
-                              strokeLinecap="round"
-                              strokeLinejoin="round"
-                              d="M5 13l4 4L19 7"
-                            />
-                          </svg>
-                        )}
+                    key={item}
+                    className="h-[62px] animate-pulse rounded-xl border border-slate-200 bg-slate-50"
+                  />
+                ))}
+              </div>
+            ) : doctorsError ? (
+              <div className="flex items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-3 text-xs text-rose-700">
+                <span className="leading-relaxed">{doctorsError}</span>
+                <button
+                  type="button"
+                  onClick={() => void loadDoctors()}
+                  className="shrink-0 rounded-lg border border-rose-300 bg-white px-2.5 py-1 font-semibold text-rose-700 hover:bg-rose-100 cursor-pointer"
+                >
+                  Retry
+                </button>
+              </div>
+            ) : doctors.length === 0 ? (
+              <div className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-4 text-center text-xs text-slate-500">
+                No doctors available right now.
+              </div>
+            ) : (
+              <div className="max-h-[210px] space-y-2 overflow-y-auto pr-1">
+                {doctors.map((doctor) => {
+                  const isSelected = selectedDoctor?.id === doctor.id;
+                  return (
+                    <div
+                      key={doctor.id}
+                      onClick={() => handleSelectDoctor(doctor)}
+                      className={`flex cursor-pointer items-center justify-between rounded-xl border p-3 transition-all ${
+                        isSelected
+                          ? 'border-[#0D7068] bg-[#F4FAF8]'
+                          : 'border-slate-200 bg-white hover:border-slate-300'
+                      }`}
+                    >
+                      <div className="flex items-center gap-3">
+                        <div
+                          className={`flex h-4 w-4 items-center justify-center rounded border transition-colors ${
+                            isSelected
+                              ? 'border-[#0D7068] bg-[#0D7068]'
+                              : 'border-slate-300 bg-white'
+                          }`}
+                        >
+                          {isSelected && (
+                            <svg
+                              className="h-3 w-3 text-white"
+                              fill="none"
+                              viewBox="0 0 24 24"
+                              stroke="currentColor"
+                              strokeWidth={3}
+                            >
+                              <path
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                                d="M5 13l4 4L19 7"
+                              />
+                            </svg>
+                          )}
+                        </div>
+
+                        <div
+                          className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-xs font-bold ${doctor.avatarBg}`}
+                        >
+                          {doctor.initials}
+                        </div>
+
+                        <div>
+                          <p className="text-sm font-semibold leading-tight text-slate-800">
+                            {doctor.name}
+                          </p>
+                          <p className="mt-0.5 text-xs text-slate-400">
+                            {doctor.specialty}
+                          </p>
+                        </div>
                       </div>
 
-                      <div
-                        className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-xs font-bold ${doctor.avatarBg}`}
-                      >
-                        {doctor.initials}
-                      </div>
-
-                      <div>
-                        <p className="text-sm font-semibold leading-tight text-slate-800">
-                          {doctor.name}
-                        </p>
-                        <p className="mt-0.5 text-xs text-slate-400">
-                          {doctor.specialty}
-                        </p>
-                      </div>
+                      <span className="text-sm font-semibold text-slate-800">
+                        {doctor.fee} EGP
+                      </span>
                     </div>
+                  );
+                })}
+              </div>
+            )}
 
-                    <span className="text-sm font-semibold text-slate-800">
-                      {doctor.fee} EGP
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
             <p className="mt-2 text-xs text-slate-500">
               Tick the doctor for this visit
             </p>
@@ -591,11 +790,11 @@ export default function ReceptionPageContent() {
               DATE
             </label>
             <div className="grid grid-cols-7 gap-1.5">
-              {DATES.map((item) => {
-                const isSelected = selectedDate.date === item.date;
+              {dates.map((item) => {
+                const isSelected = selectedDate?.iso === item.iso;
                 return (
                   <button
-                    key={item.date}
+                    key={item.iso}
                     type="button"
                     onClick={() => setSelectedDate(item)}
                     className={`flex flex-col items-center justify-center rounded-xl border px-1 py-2.5 text-center transition-all cursor-pointer ${
@@ -655,8 +854,13 @@ export default function ReceptionPageContent() {
             <div className="flex items-center justify-between rounded-xl border border-slate-200 px-3.5 py-2.5 transition-colors focus-within:border-[#0D7068]">
               <input
                 type="number"
+                min={0}
                 value={consultationFee}
-                onChange={(e) => setConsultationFee(Number(e.target.value))}
+                onChange={(e) =>
+                  setConsultationFee(
+                    e.target.value === '' ? 0 : Math.max(0, Number(e.target.value))
+                  )
+                }
                 className="w-full bg-transparent text-base font-semibold text-slate-800 focus:outline-none"
               />
               <span className="ml-2 text-xs font-semibold text-slate-500">
@@ -668,18 +872,26 @@ export default function ReceptionPageContent() {
           {/* SUMMARY BAR */}
           <div className="mb-3 rounded-xl bg-[#0B2A2E] px-4 py-3 text-center">
             <p className="text-xs font-medium tracking-wide text-white">
-              {activePatient?.name} &middot; {selectedDoctor.name} &middot;{' '}
-              {selectedDate.fullLabel} &middot; {selectedTime} &middot;{' '}
+              {activePatient?.name ?? 'No patient'} &middot;{' '}
+              {selectedDoctor?.name ?? 'No doctor'} &middot;{' '}
+              {selectedDate?.fullLabel ?? '—'} &middot; {selectedTime} &middot;{' '}
               {consultationFee || 0} EGP
             </p>
           </div>
+
+          {bookingError && (
+            <div className="mb-3 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-700">
+              {bookingError}
+            </div>
+          )}
 
           {/* PRIMARY ACTION */}
           <div className="mb-4">
             <button
               type="button"
-              onClick={handleBookAppointment}
-              className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#0D7068] px-4 py-3 text-sm font-semibold text-white transition-all hover:bg-[#0A5A53] active:scale-[0.99] cursor-pointer"
+              onClick={() => void handleBookAppointment()}
+              disabled={!canBook}
+              className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#0D7068] px-4 py-3 text-sm font-semibold text-white transition-all hover:bg-[#0A5A53] active:scale-[0.99] cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
             >
               <svg
                 className="h-4 w-4"
@@ -693,7 +905,7 @@ export default function ReceptionPageContent() {
                 <line x1="8" y1="2" x2="8" y2="6" />
                 <line x1="3" y1="10" x2="21" y2="10" />
               </svg>
-              <span>Book &amp; open invoice</span>
+              <span>{isSubmitting ? 'Booking...' : 'Book & open invoice'}</span>
             </button>
             <p className="mt-2 text-xs leading-relaxed text-slate-500">
               Book opens the invoice page. Print it and hand it to the patient.
@@ -730,6 +942,160 @@ export default function ReceptionPageContent() {
           </div>
         </aside>
       </div>
+
+      {/* 3. New Patient Modal */}
+      <Modal
+        open={isNewPatientOpen}
+        title="Register New Patient"
+        onClose={() => {
+          if (!isCreatingPatient) setIsNewPatientOpen(false);
+        }}
+      >
+        <form onSubmit={(e) => void handleCreatePatient(e)} className="space-y-4">
+          <div>
+            <label
+              htmlFor="np-fullName"
+              className="mb-1 block text-xs font-semibold uppercase tracking-wide text-[#4B6467]"
+            >
+              Full Name
+            </label>
+            <input
+              id="np-fullName"
+              name="fullName"
+              value={newPatientForm.fullName}
+              onChange={handleNewPatientField}
+              required
+              placeholder="Enter patient name"
+              className="w-full rounded-xl border border-[#DDE6E4] px-3.5 py-2.5 text-sm text-[#0B2A2E] focus:border-[#0D7068] focus:outline-none"
+            />
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label
+                htmlFor="np-nationalId"
+                className="mb-1 block text-xs font-semibold uppercase tracking-wide text-[#4B6467]"
+              >
+                National ID (14 digits)
+              </label>
+              <input
+                id="np-nationalId"
+                name="nationalId"
+                inputMode="numeric"
+                value={newPatientForm.nationalId}
+                onChange={handleNewPatientField}
+                maxLength={14}
+                required
+                placeholder="14 digits"
+                className="w-full rounded-xl border border-[#DDE6E4] px-3.5 py-2.5 text-sm tabular-nums text-[#0B2A2E] focus:border-[#0D7068] focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="np-phone"
+                className="mb-1 block text-xs font-semibold uppercase tracking-wide text-[#4B6467]"
+              >
+                Phone
+              </label>
+              <input
+                id="np-phone"
+                name="phone"
+                value={newPatientForm.phone}
+                onChange={handleNewPatientField}
+                required
+                placeholder="01xxxxxxxxx"
+                className="w-full rounded-xl border border-[#DDE6E4] px-3.5 py-2.5 text-sm tabular-nums text-[#0B2A2E] focus:border-[#0D7068] focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label
+                htmlFor="np-age"
+                className="mb-1 block text-xs font-semibold uppercase tracking-wide text-[#4B6467]"
+              >
+                Age
+              </label>
+              <input
+                id="np-age"
+                name="age"
+                type="number"
+                min={1}
+                max={120}
+                value={newPatientForm.age}
+                onChange={handleNewPatientField}
+                required
+                className="w-full rounded-xl border border-[#DDE6E4] px-3.5 py-2.5 text-sm text-[#0B2A2E] focus:border-[#0D7068] focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="np-gender"
+                className="mb-1 block text-xs font-semibold uppercase tracking-wide text-[#4B6467]"
+              >
+                Gender
+              </label>
+              <select
+                id="np-gender"
+                name="gender"
+                value={newPatientForm.gender}
+                onChange={handleNewPatientField}
+                className="w-full rounded-xl border border-[#DDE6E4] bg-white px-3.5 py-2.5 text-sm text-[#0B2A2E] focus:border-[#0D7068] focus:outline-none"
+              >
+                <option value="male">Male</option>
+                <option value="female">Female</option>
+              </select>
+            </div>
+          </div>
+
+          <div>
+            <label
+              htmlFor="np-address"
+              className="mb-1 block text-xs font-semibold uppercase tracking-wide text-[#4B6467]"
+            >
+              Address (Optional)
+            </label>
+            <input
+              id="np-address"
+              name="address"
+              value={newPatientForm.address}
+              onChange={handleNewPatientField}
+              placeholder="Enter address"
+              className="w-full rounded-xl border border-[#DDE6E4] px-3.5 py-2.5 text-sm text-[#0B2A2E] focus:border-[#0D7068] focus:outline-none"
+            />
+          </div>
+
+          {newPatientError && (
+            <p
+              role="alert"
+              className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-700"
+            >
+              {newPatientError}
+            </p>
+          )}
+
+          <div className="flex items-center justify-end gap-3 pt-2">
+            <button
+              type="button"
+              onClick={() => setIsNewPatientOpen(false)}
+              disabled={isCreatingPatient}
+              className="rounded-xl border border-[#DDE6E4] px-4 py-2.5 text-sm font-semibold text-[#0B2A2E] hover:bg-slate-50 cursor-pointer disabled:opacity-60"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={isCreatingPatient}
+              className="rounded-xl bg-[#0D7068] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#0A5A53] cursor-pointer disabled:opacity-60"
+            >
+              {isCreatingPatient ? 'Saving...' : 'Register Patient'}
+            </button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 }
