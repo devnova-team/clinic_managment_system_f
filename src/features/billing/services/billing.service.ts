@@ -1,10 +1,15 @@
 import {
   apiRequest,
+  ApiError,
   getApiBaseUrl,
   resolveEndpoint,
 } from "@/services/api";
 
-export type BillingInvoiceStatus = "Paid" | "Refund due" | "Refunded";
+export type BillingInvoiceStatus =
+  | "Draft"
+  | "Paid"
+  | "Refund due"
+  | "Refunded";
 
 export interface BillingInvoiceItem {
   id: string;
@@ -16,6 +21,15 @@ export interface BillingInvoiceItem {
   time: string;
   amount: number;
   status: BillingInvoiceStatus;
+}
+
+export interface BillingInvoiceDetail extends BillingInvoiceItem {
+  clinicName: string | null;
+  nationalId: string | null;
+  specialty: string | null;
+  issuedDate: string | null;
+  visitDate: string | null;
+  visitType: "Booked appointment" | "Emergency walk-in" | null;
 }
 
 export interface RefundInvoiceResult {
@@ -39,6 +53,11 @@ function asRecord(value: unknown): Record<string, unknown> | null {
     : null;
 }
 
+function asNonEmptyString(value: unknown): string | null {
+  if (typeof value === "string" && value.trim()) return value.trim();
+  return null;
+}
+
 function getInitials(name: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean);
   if (parts.length === 0) return "PT";
@@ -50,11 +69,9 @@ function formatTime(rawTime: unknown): string {
   if (typeof rawTime !== "string" || !rawTime.trim()) return "—";
   const value = rawTime.trim();
 
-  // لو بصيغة HH:mm أو HH:mm:ss
   const clockMatch = value.match(/^(\d{1,2}:\d{2})(?::\d{2})?$/);
   if (clockMatch) return clockMatch[1].padStart(5, "0");
 
-  // لو بصيغة ISO Date/Time
   const parsed = new Date(value);
   if (!Number.isNaN(parsed.getTime())) {
     return new Intl.DateTimeFormat("en-GB", {
@@ -67,8 +84,29 @@ function formatTime(rawTime: unknown): string {
   return value;
 }
 
+function formatDateLabel(rawDate: unknown): string | null {
+  if (typeof rawDate !== "string" || !rawDate.trim()) return null;
+  const value = rawDate.trim();
+  const dateOnlyMatch = value.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  const parsed = dateOnlyMatch
+    ? new Date(
+        Number(dateOnlyMatch[1]),
+        Number(dateOnlyMatch[2]) - 1,
+        Number(dateOnlyMatch[3])
+      )
+    : new Date(value);
+
+  if (Number.isNaN(parsed.getTime())) return value;
+
+  return new Intl.DateTimeFormat("en-GB", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+  }).format(parsed);
+}
+
 function normalizeStatus(rawStatus: unknown): BillingInvoiceStatus {
-  if (typeof rawStatus !== "string") return "Refund due";
+  if (typeof rawStatus !== "string") return "Draft";
   const cleaned = rawStatus.trim().toLowerCase().replace(/[\s-]+/g, "_");
 
   if (cleaned === "paid" || cleaned === "completed" || cleaned === "settled") {
@@ -77,8 +115,17 @@ function normalizeStatus(rawStatus: unknown): BillingInvoiceStatus {
   if (cleaned === "refunded" || cleaned === "reversed") {
     return "Refunded";
   }
-  // أي حالة معلّقة أو ملغاة تتحسب Refund due مؤقتًا عشان ما تزوّدش مبلغ التحصيل بالغلط
-  return "Refund due";
+  if (
+    cleaned === "refund_due" ||
+    cleaned === "refund_pending" ||
+    cleaned === "pending_refund" ||
+    cleaned === "cancelled" ||
+    cleaned === "canceled"
+  ) {
+    return "Refund due";
+  }
+
+  return "Draft";
 }
 
 function extractList(raw: unknown): Record<string, unknown>[] {
@@ -137,26 +184,24 @@ function normalizeInvoice(
   const doctorObj = asRecord(item.doctor);
   const appointmentObj = asRecord(item.appointment);
 
-  const rawInvoiceNo =
-    item.invoice_number ?? item.invoiceNumber ?? item.number ?? item.reference;
   const invoiceNumber =
-    typeof rawInvoiceNo === "string" && rawInvoiceNo.trim()
-      ? rawInvoiceNo.trim()
-      : id;
+    asNonEmptyString(
+      item.invoice_number ?? item.invoiceNumber ?? item.number ?? item.reference
+    ) ?? id;
 
   const patientName =
-    (typeof item.patient_name === "string" && item.patient_name.trim()) ||
-    (typeof item.patientName === "string" && item.patientName.trim()) ||
-    (typeof patientObj?.name === "string" && patientObj.name.trim()) ||
-    (typeof patientObj?.full_name === "string" && patientObj.full_name.trim()) ||
+    asNonEmptyString(item.patient_name) ??
+    asNonEmptyString(item.patientName) ??
+    asNonEmptyString(patientObj?.name) ??
+    asNonEmptyString(patientObj?.full_name) ??
     "Patient";
 
   const doctor =
-    (typeof item.doctor_name === "string" && item.doctor_name.trim()) ||
-    (typeof item.doctorName === "string" && item.doctorName.trim()) ||
-    (typeof doctorObj?.name === "string" && doctorObj.name.trim()) ||
-    (typeof doctorObj?.full_name === "string" && doctorObj.full_name.trim()) ||
-    (typeof item.doctor === "string" && item.doctor.trim()) ||
+    asNonEmptyString(item.doctor_name) ??
+    asNonEmptyString(item.doctorName) ??
+    asNonEmptyString(doctorObj?.name) ??
+    asNonEmptyString(doctorObj?.full_name) ??
+    asNonEmptyString(item.doctor) ??
     "Doctor";
 
   const time = formatTime(
@@ -170,9 +215,17 @@ function normalizeInvoice(
   );
 
   const rawAmount =
-    item.amount ?? item.total_amount ?? item.total ?? item.consultation_fee ?? item.fee;
+    item.amount ??
+    item.total_amount ??
+    item.total ??
+    item.consultation_fee ??
+    item.fee;
   const parsedAmount =
-    typeof rawAmount === "number" ? rawAmount : Number(rawAmount);
+    typeof rawAmount === "number"
+      ? rawAmount
+      : typeof rawAmount === "string" && rawAmount.trim() !== ""
+        ? Number(rawAmount.trim())
+        : NaN;
   const amount =
     Number.isFinite(parsedAmount) && parsedAmount >= 0 ? parsedAmount : 0;
 
@@ -189,22 +242,161 @@ function normalizeInvoice(
   };
 }
 
+function normalizeInvoiceDetail(
+  item: Record<string, unknown>,
+  index: number
+): BillingInvoiceDetail | null {
+  const base = normalizeInvoice(item, index);
+  if (!base) return null;
+
+  const clinicObj = asRecord(item.clinic);
+  const patientObj = asRecord(item.patient);
+  const doctorObj = asRecord(item.doctor);
+  const appointmentObj = asRecord(item.appointment);
+
+  const clinicName =
+    asNonEmptyString(item.clinic_name) ?? asNonEmptyString(clinicObj?.name);
+
+  const rawNationalId =
+    item.national_id ??
+    item.nationalId ??
+    patientObj?.national_id ??
+    patientObj?.nationalId;
+  const nationalId =
+    typeof rawNationalId === "string" || typeof rawNationalId === "number"
+      ? String(rawNationalId).trim() || null
+      : null;
+
+  const specialty =
+    asNonEmptyString(item.specialty) ??
+    asNonEmptyString(item.doctor_specialty) ??
+    asNonEmptyString(doctorObj?.specialty);
+
+  const issuedDate = formatDateLabel(
+    item.issued_at ?? item.issuedDate ?? item.created_at
+  );
+
+  const visitDate = formatDateLabel(
+    item.visit_date ??
+      item.visitDate ??
+      item.appointment_date ??
+      appointmentObj?.appointment_date ??
+      appointmentObj?.date
+  );
+
+  const rawVisitType = asNonEmptyString(
+    item.visit_type ?? item.visitType ?? appointmentObj?.type
+  )?.toLowerCase();
+
+  let visitType: BillingInvoiceDetail["visitType"] = null;
+  if (
+    rawVisitType &&
+    (rawVisitType.includes("emergency") || rawVisitType.includes("walk"))
+  ) {
+    visitType = "Emergency walk-in";
+  } else if (
+    rawVisitType &&
+    (rawVisitType.includes("book") || rawVisitType.includes("appointment"))
+  ) {
+    visitType = "Booked appointment";
+  } else if (appointmentObj !== null) {
+    visitType = "Booked appointment";
+  }
+
+  return {
+    ...base,
+    clinicName,
+    nationalId,
+    specialty,
+    issuedDate,
+    visitDate,
+    visitType,
+  };
+}
+
 function ensureConfigured(override: string | undefined): void {
   if (!override?.trim() && !getApiBaseUrl()) {
     throw new Error("API URL is not configured.");
   }
 }
 
-export async function getInvoices(): Promise<BillingInvoiceItem[]> {
+export async function getInvoices(
+  signal?: AbortSignal
+): Promise<BillingInvoiceItem[]> {
   const override = process.env.NEXT_PUBLIC_INVOICES_ENDPOINT;
   ensureConfigured(override);
 
   const endpoint = resolveEndpoint(override, "/invoices");
-  const response = await apiRequest<unknown>(endpoint, { method: "GET" });
+  const response = await apiRequest<unknown>(endpoint, {
+    method: "GET",
+    signal,
+  });
 
   return extractList(response)
     .map((item, idx) => normalizeInvoice(item, idx))
     .filter((inv): inv is BillingInvoiceItem => inv !== null);
+}
+
+export async function getInvoiceById(
+  invoiceId: string,
+  signal?: AbortSignal
+): Promise<BillingInvoiceDetail | null> {
+  const targetId = invoiceId.trim();
+  if (!targetId) return null;
+
+  const detailOverride =
+    process.env.NEXT_PUBLIC_INVOICE_DETAIL_ENDPOINT?.trim();
+  const invoicesOverride = process.env.NEXT_PUBLIC_INVOICES_ENDPOINT;
+  ensureConfigured(detailOverride || invoicesOverride);
+
+  if (detailOverride) {
+    const endpoint = detailOverride.replace(
+      "{id}",
+      encodeURIComponent(targetId)
+    );
+    try {
+      const response = await apiRequest<unknown>(endpoint, {
+        method: "GET",
+        signal,
+      });
+      const root = asRecord(response);
+      const body = asRecord(root?.data) ?? root;
+      const invoiceObj = asRecord(body?.invoice) ?? body;
+      return invoiceObj ? normalizeInvoiceDetail(invoiceObj, 0) : null;
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 404) {
+        return null;
+      }
+      throw error;
+    }
+  }
+
+  const endpoint = resolveEndpoint(invoicesOverride, "/invoices");
+  const response = await apiRequest<unknown>(endpoint, {
+    method: "GET",
+    signal,
+  });
+
+  const list = extractList(response);
+  const matchedIndex = list.findIndex((item) => {
+    const rawId = item.id;
+    const id =
+      typeof rawId === "string" || typeof rawId === "number"
+        ? String(rawId).trim()
+        : "";
+    const invoiceNo =
+      asNonEmptyString(
+        item.invoice_number ??
+          item.invoiceNumber ??
+          item.number ??
+          item.reference
+      ) ?? "";
+
+    return id === targetId || (invoiceNo !== "" && invoiceNo === targetId);
+  });
+
+  if (matchedIndex === -1) return null;
+  return normalizeInvoiceDetail(list[matchedIndex], matchedIndex);
 }
 
 export async function refundInvoice(

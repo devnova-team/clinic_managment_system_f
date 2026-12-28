@@ -1,41 +1,44 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import BillingHeader from './BillingHeader';
 import BillingCards from './BillingCards';
 import BillingTable, { type BillingInvoice } from './BillingTable';
 import { billingDictionary, type Locale } from './billing.i18n';
-import { ApiError } from '@/services/api';
-import {
-  getInvoices,
-  refundInvoice,
-} from '@/features/billing/services/billing.service';
+import { useBilling } from '@/features/billing/hooks/useBilling';
 
 type EmergencyContext = {
   patientId: string | null;
   doctorId: string | null;
 };
 
-function getErrorMessage(error: unknown, fallback: string): string {
-  if (error instanceof ApiError) return error.message;
-  if (error instanceof Error && error.message) return error.message;
-  return fallback;
+function isRetryableStatus(status: number | null): boolean {
+  if (status === null || status === 0) return true;
+  return status === 408 || status === 429 || status >= 500;
 }
 
 export default function ContentBilling() {
   const router = useRouter();
   const [lang, setLang] = useState<Locale>('en');
-  const [invoices, setInvoices] = useState<BillingInvoice[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [actionError, setActionError] = useState<string | null>(null);
-  const [refundingId, setRefundingId] = useState<string | null>(null);
   const [emergencyContext, setEmergencyContext] =
     useState<EmergencyContext | null>(null);
 
   const t = billingDictionary[lang] ?? billingDictionary.en;
   const isArabic = lang === 'ar';
+
+  const {
+    invoices,
+    stats,
+    loading: isLoading,
+    error,
+    errorStatus,
+    actionError,
+    refundingId,
+    clearActionError,
+    refundInvoice,
+    reload,
+  } = useBilling({ isArabic });
 
   useEffect(() => {
     document.documentElement.dir = t.dir;
@@ -54,74 +57,14 @@ export default function ContentBilling() {
     }
   }, []);
 
-  const loadInvoices = useCallback(async () => {
-    setIsLoading(true);
-    setError(null);
-    try {
-      const list = await getInvoices();
-      setInvoices(list);
-    } catch (err) {
-      setError(
-        getErrorMessage(
-          err,
-          isArabic ? 'تعذّر تحميل الفواتير.' : 'Failed to load invoices.'
-        )
-      );
-    } finally {
-      setIsLoading(false);
-    }
-  }, [isArabic]);
-
-  useEffect(() => {
-    void loadInvoices();
-  }, [loadInvoices]);
-
-  const stats = useMemo(() => {
-    const collectedAmount = invoices
-      .filter((inv) => inv.status === 'Paid')
-      .reduce((sum, inv) => sum + inv.amount, 0);
-
-    const refundsPending = invoices.filter(
-      (inv) => inv.status === 'Refund due'
-    ).length;
-
-    return {
-      collectedAmount,
-      totalInvoices: invoices.length,
-      refundsPending,
-    };
-  }, [invoices]);
-
   const handleViewInvoice = (invoice: BillingInvoice) => {
     router.push(`/reception/invoices/${encodeURIComponent(invoice.id)}`);
   };
 
-  const handleRefundInvoice = async (targetInvoice: BillingInvoice) => {
-    if (refundingId) return;
-    setActionError(null);
-    setRefundingId(targetInvoice.id);
-
-    try {
-      const result = await refundInvoice(targetInvoice.id);
-      setInvoices((prev) =>
-        prev.map((inv) =>
-          inv.id === targetInvoice.id
-            ? { ...inv, status: result.status }
-            : inv
-        )
-      );
-    } catch (err) {
-      setActionError(
-        getErrorMessage(
-          err,
-          isArabic
-            ? 'تعذّر تنفيذ الاسترجاع لهذه الفاتورة.'
-            : 'Failed to refund this invoice.'
-        )
-      );
-    } finally {
-      setRefundingId(null);
-    }
+  const handleRefundInvoice = (targetInvoice: BillingInvoice) => {
+    refundInvoice(targetInvoice.id).catch(() => {
+      // الخطأ معروض بالفعل عبر actionError
+    });
   };
 
   return (
@@ -158,7 +101,7 @@ export default function ContentBilling() {
           <span dir="auto">{actionError}</span>
           <button
             type="button"
-            onClick={() => setActionError(null)}
+            onClick={clearActionError}
             className="shrink-0 rounded-lg border border-rose-300 bg-white px-3 py-1 text-xs font-bold text-rose-700 hover:bg-rose-100 cursor-pointer"
           >
             {isArabic ? 'إغلاق' : 'Dismiss'}
@@ -187,21 +130,22 @@ export default function ContentBilling() {
           className="flex items-center justify-between gap-4 rounded-[20px] border border-rose-200 bg-rose-50 px-5 py-4 text-sm text-rose-700"
         >
           <span dir="auto">{error}</span>
-          <button
-            type="button"
-            onClick={() => void loadInvoices()}
-            className="shrink-0 rounded-xl border border-rose-300 bg-white px-4 py-2 text-xs font-bold text-rose-700 hover:bg-rose-100 cursor-pointer"
-          >
-            {isArabic ? 'إعادة المحاولة' : 'Retry'}
-          </button>
+          {isRetryableStatus(errorStatus) && (
+            <button
+              type="button"
+              onClick={() => void reload()}
+              className="shrink-0 rounded-xl border border-rose-300 bg-white px-4 py-2 text-xs font-bold text-rose-700 hover:bg-rose-100 cursor-pointer"
+            >
+              {isArabic ? 'إعادة المحاولة' : 'Retry'}
+            </button>
+          )}
         </div>
       ) : (
         <BillingTable
           invoices={invoices}
           onViewInvoice={handleViewInvoice}
-          onRefundInvoice={(inv) => {
-            void handleRefundInvoice(inv);
-          }}
+          onRefundInvoice={handleRefundInvoice}
+          refundingId={refundingId}
           lang={lang}
           t={t.table}
         />
