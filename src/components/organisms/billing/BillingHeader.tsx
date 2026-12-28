@@ -1,12 +1,24 @@
-
 "use client";
-import Button from "@/components/atoms/Button";
-import { useLocale } from "@/lib/i18n/LocaleProvider";
-export default function ReceptionHeader() {
-  const { lang, setLang } = useLocale();
 
+import Button from "@/components/atoms/Button";
+
+interface BillingHeaderProps {
+  lang: "en" | "ar";
+  onLangChange: (lang: "en" | "ar") => void;
+  t: {
+    title: string;
+    subtitle: string;
+    dateLabel: string;
+  };
+}
+
+export default function BillingHeader({
+  lang,
+  onLangChange,
+  t,
+}: BillingHeaderProps) {
   const isArabic = lang === "ar";
-console.log("Current language:", lang);
+
   return (
     <header
       dir={isArabic ? "rtl" : "ltr"}
@@ -14,14 +26,10 @@ console.log("Current language:", lang);
     >
       <div className="space-y-1">
         <h1 className="text-2xl font-extrabold tracking-tight text-ink sm:text-[26px]">
-          {isArabic ? "الفواتير" : "Billing"}
+          {t.title}
         </h1>
 
-        <p className="text-sm text-muted">
-          {isArabic
-            ? "الفواتير والمستحقات"
-            : "Invoices and refunds"}
-        </p>
+        <p className="text-sm text-muted">{t.subtitle}</p>
       </div>
 
       <div className="flex items-center justify-between gap-3 sm:justify-end">
@@ -29,7 +37,7 @@ console.log("Current language:", lang);
           <Button
             variant="none"
             size="sm"
-            onClick={() => setLang("en")}
+            onClick={() => onLangChange("en")}
             className={`rounded-xl px-3 py-1.5 text-xs font-semibold ${
               !isArabic
                 ? "bg-[#0F6D66] text-white"
@@ -42,7 +50,7 @@ console.log("Current language:", lang);
           <Button
             variant="none"
             size="sm"
-            onClick={() => setLang("ar")}
+            onClick={() => onLangChange("ar")}
             className={`rounded-xl px-3 py-1.5 text-xs font-semibold ${
               isArabic
                 ? "bg-[#0F6D66] text-white"
@@ -54,9 +62,7 @@ console.log("Current language:", lang);
         </div>
 
         <div className="flex items-center gap-2 rounded-full border border-line bg-surface px-4 py-2.5 text-sm font-semibold text-ink shadow-2xs">
-          <span>
-            {isArabic ? "الثلاثاء، 27 أكتوبر 2026" : "Tue, 27 Oct 2026"}
-          </span>
+          <span>{t.dateLabel}</span>
         </div>
       </div>
     </header>

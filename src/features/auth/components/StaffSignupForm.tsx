@@ -1,5 +1,6 @@
 "use client";
-
+import { registerStaff } from "@/features/auth/services/auth.service";
+import { ApiError } from "@/services/api";
 import { useState, type FormEvent } from "react";
 import {
   FiArrowRight,
@@ -74,48 +75,38 @@ export function StaffSignupForm() {
 
     setIsSubmitting(true);
 
-    try {
-      const apiBaseUrl = (process.env.NEXT_PUBLIC_API_URL ?? "").replace(
-        /\/+$/,
-        ""
-      );
-      const endpoint =
-        process.env.NEXT_PUBLIC_STAFF_REGISTRATION_ENDPOINT ??
-        `${apiBaseUrl}/owner/staff`;
+   try {
+      const payload =
+        role === "doctor"
+          ? {
+              fullName: fullName.trim(),
+              username: username.trim(),
+              password,
+              role: "doctor" as const,
+              specialty,
+              syndicateCardNumber: syndicateCardNumber.trim(),
+            }
+          : {
+              fullName: fullName.trim(),
+              username: username.trim(),
+              password,
+              role: "reception" as const,
+            };
 
-      const response = await fetch(endpoint, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        credentials: "include",
-        body: JSON.stringify({
-          fullName: fullName.trim(),
-          username: username.trim(),
-          password,
-          role,
-          ...(role === "doctor"
-            ? {
-                specialty,
-                syndicateCardNumber: syndicateCardNumber.trim(),
-              }
-            : {}),
-        }),
-      });
+      const result = await registerStaff(payload);
 
-      const result = (await response.json().catch(() => ({}))) as ApiResponse;
-
-      if (!response.ok) {
-        setErrorMessage(result.message || t.genericError);
-        return;
-      }
-
-      setSuccessMessage(result.message || t.success);
+      setSuccessMessage(result?.message || t.success);
       setFullName("");
       setUsername("");
       setPassword("");
       setConfirmPassword("");
       setSyndicateCardNumber("");
-    } catch {
-      setErrorMessage(t.connectionError);
+    } catch (error) {
+      if (error instanceof ApiError) {
+        setErrorMessage(error.message || t.genericError);
+      } else {
+        setErrorMessage(t.connectionError);
+      }
     } finally {
       setIsSubmitting(false);
     }
