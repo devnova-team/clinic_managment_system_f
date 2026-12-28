@@ -31,6 +31,7 @@ export interface DoctorOption {
   specialty: string;
   fee: number;
   avatarBg: string;
+  isActive?: boolean;
 }
 
 export interface CreateAppointmentPayload {
@@ -96,7 +97,9 @@ function extractList(
   preferredKeys: string[]
 ): Record<string, unknown>[] {
   if (Array.isArray(raw)) {
-    return raw.filter((item): item is Record<string, unknown> => asRecord(item) !== null);
+    return raw.filter(
+      (item): item is Record<string, unknown> => asRecord(item) !== null
+    );
   }
 
   const root = asRecord(raw);
@@ -171,6 +174,15 @@ function normalizePatient(
   };
 }
 
+function parseIsActive(value: unknown): boolean {
+  if (typeof value === "boolean") return value;
+  if (typeof value === "number") return value === 1;
+  if (typeof value === "string") {
+    return !["false", "0", "no"].includes(value.trim().toLowerCase());
+  }
+  return true;
+}
+
 function normalizeDoctor(
   item: Record<string, unknown>,
   index: number
@@ -194,7 +206,12 @@ function normalizeDoctor(
       : "General";
 
   const rawFee = item.consultation_fee ?? item.consultationFee ?? item.fee;
-  const parsedFee = typeof rawFee === "number" ? rawFee : Number(rawFee);
+  const parsedFee =
+    typeof rawFee === "number"
+      ? rawFee
+      : typeof rawFee === "string" && rawFee.trim()
+        ? Number(rawFee)
+        : NaN;
   const fee = Number.isFinite(parsedFee) && parsedFee >= 0 ? parsedFee : 0;
 
   return {
@@ -204,6 +221,7 @@ function normalizeDoctor(
     specialty,
     fee,
     avatarBg: DOCTOR_AVATAR_STYLES[index % DOCTOR_AVATAR_STYLES.length],
+    isActive: parseIsActive(item.is_active ?? item.isActive),
   };
 }
 
@@ -213,12 +231,17 @@ function ensureConfigured(override: string | undefined): void {
   }
 }
 
-export async function getRecentPatients(): Promise<PatientRecord[]> {
+export async function getRecentPatients(
+  signal?: AbortSignal
+): Promise<PatientRecord[]> {
   const override = process.env.NEXT_PUBLIC_PATIENTS_ENDPOINT;
   ensureConfigured(override);
 
   const endpoint = resolveEndpoint(override, "/patients");
-  const response = await apiRequest<unknown>(endpoint, { method: "GET" });
+  const response = await apiRequest<unknown>(endpoint, {
+    method: "GET",
+    signal,
+  });
 
   return extractList(response, ["patients"])
     .map((item, idx) => normalizePatient(item, idx))
@@ -226,24 +249,32 @@ export async function getRecentPatients(): Promise<PatientRecord[]> {
 }
 
 export async function searchPatientsByNationalId(
-  nationalId: string
+  nationalId: string,
+  signal?: AbortSignal
 ): Promise<PatientRecord[]> {
-  const override = process.env.NEXT_PUBLIC_PATIENTS_ENDPOINT;
+  const cleanedId = nationalId.trim();
+  if (!/^\d{14}$/.test(cleanedId)) {
+    return [];
+  }
+
+  const override = process.env.NEXT_PUBLIC_PATIENTS_SEARCH_ENDPOINT;
   ensureConfigured(override);
 
-  const baseEndpoint = resolveEndpoint(override, "/patients");
+  const baseEndpoint = resolveEndpoint(override, "/patients/search");
   const separator = baseEndpoint.includes("?") ? "&" : "?";
-  const url = `${baseEndpoint}${separator}national_id=${encodeURIComponent(nationalId)}`;
+  const url = `${baseEndpoint}${separator}national_id=${encodeURIComponent(cleanedId)}`;
 
   try {
-    const response = await apiRequest<unknown>(url, { method: "GET" });
+    const response = await apiRequest<unknown>(url, {
+      method: "GET",
+      signal,
+    });
     const list = extractList(response, ["patients"])
       .map((item, idx) => normalizePatient(item, idx))
       .filter((patient): patient is PatientRecord => patient !== null);
 
     if (list.length > 0) return list;
 
-    // في حال أرجع السيرفر مريضًا واحدًا كـ object داخل data
     const root = asRecord(response);
     const single = asRecord(root?.data) ?? root;
     const normalized = single ? normalizePatient(single, 0) : null;
@@ -288,16 +319,24 @@ export async function createPatient(
   return normalized;
 }
 
-export async function getDoctors(): Promise<DoctorOption[]> {
+export async function getDoctors(
+  signal?: AbortSignal
+): Promise<DoctorOption[]> {
   const override = process.env.NEXT_PUBLIC_DOCTORS_ENDPOINT;
   ensureConfigured(override);
 
   const endpoint = resolveEndpoint(override, "/doctors");
-  const response = await apiRequest<unknown>(endpoint, { method: "GET" });
+  const response = await apiRequest<unknown>(endpoint, {
+    method: "GET",
+    signal,
+  });
 
   return extractList(response, ["doctors"])
     .map((item, idx) => normalizeDoctor(item, idx))
-    .filter((doctor): doctor is DoctorOption => doctor !== null);
+    .filter(
+      (doctor): doctor is DoctorOption =>
+        doctor !== null && doctor.isActive !== false
+    );
 }
 
 export async function createAppointment(

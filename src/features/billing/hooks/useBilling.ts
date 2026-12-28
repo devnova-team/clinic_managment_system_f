@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError } from '@/services/api';
 import {
   getInvoices,
@@ -8,60 +8,97 @@ import {
   type BillingInvoiceItem,
 } from '../services/billing.service';
 
-export function useBilling() {
+interface ErrorDetails {
+  message: string | null;
+  status: number | null;
+}
+
+export interface UseBillingOptions {
+  isArabic?: boolean;
+}
+
+function isAbortError(error: unknown): boolean {
+  return (
+    (error instanceof DOMException && error.name === 'AbortError') ||
+    (error instanceof Error && error.name === 'AbortError')
+  );
+}
+
+function toErrorDetails(error: unknown): ErrorDetails {
+  if (error instanceof ApiError) {
+    return {
+      message: error.message?.trim() ? error.message : null,
+      status: error.status,
+    };
+  }
+  if (error instanceof Error && error.message.trim()) {
+    return { message: error.message, status: null };
+  }
+  return { message: null, status: null };
+}
+
+export function useBilling(options?: UseBillingOptions) {
+  const isArabic = options?.isArabic ?? false;
+
   const [invoices, setInvoices] = useState<BillingInvoiceItem[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
-  const [error, setError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<ErrorDetails | null>(null);
+  const [actionErrorState, setActionErrorState] = useState<ErrorDetails | null>(
+    null
+  );
+  const [refundingId, setRefundingId] = useState<string | null>(null);
+
+  const abortRef = useRef<AbortController | null>(null);
+  const refundingRef = useRef(false);
 
   const loadInvoices = useCallback(async () => {
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+
     setLoading(true);
-    setError(null);
+    setLoadError(null);
     try {
-      const data = await getInvoices();
+      const data = await getInvoices(controller.signal);
+      if (controller.signal.aborted) return;
       setInvoices(data);
     } catch (err) {
-      setError(
-        err instanceof ApiError
-          ? err.message
-          : err instanceof Error
-          ? err.message
-          : 'Failed to load invoices.'
-      );
+      if (controller.signal.aborted || isAbortError(err)) return;
+      setLoadError(toErrorDetails(err));
     } finally {
-      setLoading(false);
+      if (!controller.signal.aborted) {
+        setLoading(false);
+      }
     }
   }, []);
 
   useEffect(() => {
-    let isMounted = true;
+    const controller = new AbortController();
+    abortRef.current = controller;
 
-    getInvoices()
+    getInvoices(controller.signal)
       .then((data) => {
-        if (!isMounted) return;
+        if (controller.signal.aborted) return;
         setInvoices(data);
-        setError(null);
+        setLoadError(null);
       })
       .catch((err) => {
-        if (!isMounted) return;
-        setError(
-          err instanceof ApiError
-            ? err.message
-            : err instanceof Error
-            ? err.message
-            : 'Failed to load invoices.'
-        );
+        if (controller.signal.aborted || isAbortError(err)) return;
+        setLoadError(toErrorDetails(err));
       })
       .finally(() => {
-        if (isMounted) setLoading(false);
+        if (!controller.signal.aborted) {
+          setLoading(false);
+        }
       });
 
     return () => {
-      isMounted = false;
+      controller.abort();
     };
   }, []);
 
   const stats = useMemo(() => {
-    const collectedAmount = invoices
+    const rawCollected = invoices
       .filter((inv) => inv.status === 'Paid')
       .reduce((sum, inv) => sum + inv.amount, 0);
 
@@ -70,14 +107,18 @@ export function useBilling() {
     ).length;
 
     return {
-      collectedAmount,
+      collectedAmount: Math.round(rawCollected * 100) / 100,
       totalInvoices: invoices.length,
       refundsPending,
     };
   }, [invoices]);
 
   const refundInvoice = useCallback(async (invoiceId: string) => {
-    setError(null);
+    if (refundingRef.current) return null;
+    refundingRef.current = true;
+    setRefundingId(invoiceId);
+    setActionErrorState(null);
+
     try {
       const result = await refundInvoiceRequest(invoiceId);
       setInvoices((prev) =>
@@ -87,22 +128,39 @@ export function useBilling() {
       );
       return result;
     } catch (err) {
-      const message =
-        err instanceof ApiError
-          ? err.message
-          : err instanceof Error
-          ? err.message
-          : 'Failed to refund invoice.';
-      setError(message);
+      setActionErrorState(toErrorDetails(err));
       throw err;
+    } finally {
+      refundingRef.current = false;
+      setRefundingId(null);
     }
   }, []);
+
+  const clearActionError = useCallback(() => {
+    setActionErrorState(null);
+  }, []);
+
+  const error = loadError
+    ? (loadError.message ??
+      (isArabic ? 'تعذّر تحميل الفواتير.' : 'Failed to load invoices.'))
+    : null;
+
+  const actionError = actionErrorState
+    ? (actionErrorState.message ??
+      (isArabic
+        ? 'تعذّر تنفيذ الاسترجاع لهذه الفاتورة.'
+        : 'Failed to refund this invoice.'))
+    : null;
 
   return {
     invoices,
     stats,
     loading,
     error,
+    errorStatus: loadError?.status ?? null,
+    actionError,
+    refundingId,
+    clearActionError,
     refundInvoice,
     reload: loadInvoices,
   };

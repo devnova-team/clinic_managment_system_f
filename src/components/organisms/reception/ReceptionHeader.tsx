@@ -6,7 +6,7 @@ export default function ReceptionHeader() {
   const { lang, setLang } = useLocale();
 
   const isArabic = lang === "ar";
-console.log("Current language:", lang);
+
   return (
     <header
       dir={isArabic ? "rtl" : "ltr"}

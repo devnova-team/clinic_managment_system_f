@@ -1,9 +1,9 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import ReceptionHeader from './ReceptionHeader';
-import { Modal } from '../../../components/organisms/Modal'; 
+import { Modal } from '../../../components/organisms/Modal';
 import { ApiError } from '@/services/api';
 import {
   createAppointment,
@@ -65,6 +65,22 @@ function getErrorMessage(error: unknown, fallback: string): string {
   return fallback;
 }
 
+function getErrorStatus(error: unknown): number | null {
+  return error instanceof ApiError ? error.status : null;
+}
+
+function isAbortError(error: unknown): boolean {
+  return (
+    (error instanceof DOMException && error.name === 'AbortError') ||
+    (error instanceof Error && error.name === 'AbortError')
+  );
+}
+
+function isRetryableStatus(status: number | null): boolean {
+  if (status === null || status === 0) return true;
+  return status === 408 || status === 429 || status >= 500;
+}
+
 const TIME_SLOTS = [
   '09:00',
   '09:30',
@@ -84,6 +100,7 @@ export default function ReceptionPageContent() {
   const [patients, setPatients] = useState<PatientRecord[]>([]);
   const [isLoadingPatients, setIsLoadingPatients] = useState(true);
   const [patientsError, setPatientsError] = useState<string | null>(null);
+  const [patientsErrorStatus, setPatientsErrorStatus] = useState<number | null>(null);
 
   const [searchId, setSearchId] = useState('');
   const [searchResults, setSearchResults] = useState<PatientRecord[] | null>(null);
@@ -108,6 +125,7 @@ export default function ReceptionPageContent() {
   const [doctors, setDoctors] = useState<DoctorOption[]>([]);
   const [isLoadingDoctors, setIsLoadingDoctors] = useState(true);
   const [doctorsError, setDoctorsError] = useState<string | null>(null);
+  const [doctorsErrorStatus, setDoctorsErrorStatus] = useState<number | null>(null);
 
   // Appointment state
   const [dates, setDates] = useState<DateOption[]>([]);
@@ -119,6 +137,11 @@ export default function ReceptionPageContent() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [bookingError, setBookingError] = useState<string | null>(null);
 
+  // Refs for cancellation & stable doctor selection
+  const patientsAbortRef = useRef<AbortController | null>(null);
+  const doctorsAbortRef = useRef<AbortController | null>(null);
+  const selectedDoctorIdRef = useRef<string | null>(null);
+
   // Dynamic dates (built client-side to prevent SSR hydration mismatch)
   useEffect(() => {
     const upcoming = buildUpcomingDates(7);
@@ -127,46 +150,73 @@ export default function ReceptionPageContent() {
   }, []);
 
   const loadPatients = useCallback(async () => {
+    patientsAbortRef.current?.abort();
+    const controller = new AbortController();
+    patientsAbortRef.current = controller;
+
     setIsLoadingPatients(true);
     setPatientsError(null);
+    setPatientsErrorStatus(null);
     try {
-      const list = await getRecentPatients();
+      const list = await getRecentPatients(controller.signal);
+      if (controller.signal.aborted) return;
       setPatients(list);
       setSelectedPatientId((prev) => prev ?? list[0]?.id ?? null);
     } catch (error) {
+      if (controller.signal.aborted || isAbortError(error)) return;
+      setPatientsErrorStatus(getErrorStatus(error));
       setPatientsError(getErrorMessage(error, 'Failed to load recent patients.'));
     } finally {
-      setIsLoadingPatients(false);
+      if (!controller.signal.aborted) {
+        setIsLoadingPatients(false);
+      }
     }
   }, []);
 
   const loadDoctors = useCallback(async () => {
+    doctorsAbortRef.current?.abort();
+    const controller = new AbortController();
+    doctorsAbortRef.current = controller;
+
     setIsLoadingDoctors(true);
     setDoctorsError(null);
+    setDoctorsErrorStatus(null);
     try {
-      const list = await getDoctors();
+      const list = await getDoctors(controller.signal);
+      if (controller.signal.aborted) return;
       setDoctors(list);
       if (list.length > 0) {
-        setSelectedDoctor((prev) => {
-          const existing = prev ? list.find((d) => d.id === prev.id) : undefined;
-          const next = existing ?? list[0];
-          setConsultationFee(next.fee);
-          return next;
-        });
+        const existing = selectedDoctorIdRef.current
+          ? list.find((d) => d.id === selectedDoctorIdRef.current)
+          : undefined;
+        const next = existing ?? list[0];
+        selectedDoctorIdRef.current = next.id;
+        setSelectedDoctor(next);
+        setConsultationFee(next.fee);
       } else {
+        selectedDoctorIdRef.current = null;
         setSelectedDoctor(null);
         setConsultationFee(0);
       }
     } catch (error) {
+      if (controller.signal.aborted || isAbortError(error)) return;
+      setDoctorsErrorStatus(getErrorStatus(error));
       setDoctorsError(getErrorMessage(error, 'Failed to load doctors.'));
     } finally {
-      setIsLoadingDoctors(false);
+      if (!controller.signal.aborted) {
+        setIsLoadingDoctors(false);
+      }
     }
   }, []);
 
   useEffect(() => {
     void loadPatients();
     void loadDoctors();
+
+    return () => {
+      patientsAbortRef.current?.abort();
+      doctorsAbortRef.current?.abort();
+    };
   }, [loadPatients, loadDoctors]);
 
   // Search validation
@@ -175,7 +225,7 @@ export default function ReceptionPageContent() {
   const isTooLong = length > 14;
   const isExact14 = length === 14;
 
-  // Query backend only when exactly 14 digits are entered
+  // Query backend only when exactly 14 digits are entered (debounced & abortable)
   useEffect(() => {
     if (!isExact14) {
       setSearchResults(null);
@@ -184,29 +234,34 @@ export default function ReceptionPageContent() {
       return;
     }
 
+    const controller = new AbortController();
     let active = true;
     setIsSearching(true);
     setSearchError(null);
 
-    searchPatientsByNationalId(searchId)
-      .then((results) => {
-        if (!active) return;
-        setSearchResults(results);
-        if (results.length === 1) {
-          setSelectedPatientId(results[0].id);
-        }
-      })
-      .catch((error) => {
-        if (!active) return;
-        setSearchResults([]);
-        setSearchError(getErrorMessage(error, 'Failed to search patients.'));
-      })
-      .finally(() => {
-        if (active) setIsSearching(false);
-      });
+    const timer = window.setTimeout(() => {
+      searchPatientsByNationalId(searchId, controller.signal)
+        .then((results) => {
+          if (!active) return;
+          setSearchResults(results);
+          if (results.length === 1) {
+            setSelectedPatientId(results[0].id);
+          }
+        })
+        .catch((error) => {
+          if (!active || isAbortError(error)) return;
+          setSearchResults([]);
+          setSearchError(getErrorMessage(error, 'Failed to search patients.'));
+        })
+        .finally(() => {
+          if (active) setIsSearching(false);
+        });
+    }, 250);
 
     return () => {
       active = false;
+      window.clearTimeout(timer);
+      controller.abort();
     };
   }, [searchId, isExact14]);
 
@@ -252,6 +307,7 @@ export default function ReceptionPageContent() {
 
   const handleCreatePatient = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (isCreatingPatient) return;
     setNewPatientError(null);
 
     const trimmedName = newPatientForm.fullName.trim();
@@ -298,12 +354,14 @@ export default function ReceptionPageContent() {
   };
 
   const handleSelectDoctor = (doctor: DoctorOption) => {
+    selectedDoctorIdRef.current = doctor.id;
     setSelectedDoctor(doctor);
     setConsultationFee(doctor.fee);
     setBookingError(null);
   };
 
   const handleBookAppointment = async () => {
+    if (isSubmitting) return;
     setBookingError(null);
 
     if (!activePatient) {
@@ -519,9 +577,12 @@ export default function ReceptionPageContent() {
             </div>
 
             {activeTableError && (
-              <div className="mb-4 flex items-center justify-between gap-3 rounded-[14px] border border-rose-200 bg-rose-50 px-4 py-3 text-[13px] text-rose-700">
-                <span>{activeTableError}</span>
-                {!isExact14 && (
+              <div
+                role="alert"
+                className="mb-4 flex items-center justify-between gap-3 rounded-[14px] border border-rose-200 bg-rose-50 px-4 py-3 text-[13px] text-rose-700"
+              >
+                <span dir="auto">{activeTableError}</span>
+                {!isExact14 && isRetryableStatus(patientsErrorStatus) && (
                   <button
                     type="button"
                     onClick={() => void loadPatients()}
@@ -701,15 +762,22 @@ export default function ReceptionPageContent() {
                 ))}
               </div>
             ) : doctorsError ? (
-              <div className="flex items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-3 text-xs text-rose-700">
-                <span className="leading-relaxed">{doctorsError}</span>
-                <button
-                  type="button"
-                  onClick={() => void loadDoctors()}
-                  className="shrink-0 rounded-lg border border-rose-300 bg-white px-2.5 py-1 font-semibold text-rose-700 hover:bg-rose-100 cursor-pointer"
-                >
-                  Retry
-                </button>
+              <div
+                role="alert"
+                className="flex items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-3 text-xs text-rose-700"
+              >
+                <span dir="auto" className="leading-relaxed">
+                  {doctorsError}
+                </span>
+                {isRetryableStatus(doctorsErrorStatus) && (
+                  <button
+                    type="button"
+                    onClick={() => void loadDoctors()}
+                    className="shrink-0 rounded-lg border border-rose-300 bg-white px-2.5 py-1 font-semibold text-rose-700 hover:bg-rose-100 cursor-pointer"
+                  >
+                    Retry
+                  </button>
+                )}
               </div>
             ) : doctors.length === 0 ? (
               <div className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-4 text-center text-xs text-slate-500">
@@ -880,7 +948,11 @@ export default function ReceptionPageContent() {
           </div>
 
           {bookingError && (
-            <div className="mb-3 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-700">
+            <div
+              role="alert"
+              dir="auto"
+              className="mb-3 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-700"
+            >
               {bookingError}
             </div>
           )}
@@ -1071,6 +1143,7 @@ export default function ReceptionPageContent() {
           {newPatientError && (
             <p
               role="alert"
+              dir="auto"
               className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-700"
             >
               {newPatientError}

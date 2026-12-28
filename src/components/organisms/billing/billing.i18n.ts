@@ -23,6 +23,7 @@ export const billingDictionary = {
       status: 'STATUS',
       currency: 'EGP',
       statusLabels: {
+        Draft: 'Draft',
         Paid: 'Paid',
         'Refund due': 'Refund due',
         Refunded: 'Refunded',
@@ -59,6 +60,7 @@ export const billingDictionary = {
       status: 'الحالة',
       currency: 'ج.م',
       statusLabels: {
+        Draft: 'مسودة',
         Paid: 'مدفوعة',
         'Refund due': 'مستحق الاسترداد',
         Refunded: 'تم الاسترداد',
