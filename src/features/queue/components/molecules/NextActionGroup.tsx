@@ -4,12 +4,13 @@ import React from "react";
 import ActionButton from "../atoms/ActionButton";
 import Button from "@/components/atoms/Button";
 import { useT } from "@/lib/i18n/useT";
+import { StatusType } from "@/features/owner/types/owner.types";
 
 interface NextActionGroupProps {
   status: string;
   currentAction?: string;
-  onCheckIn?: () => void;
-  onCancel?: () => void;
+  isLoading?: boolean;
+  onStatusChange?: (newStatus: StatusType) => void;
   onStartConsultation?: () => void;
   onGoToBilling?: () => void;
 }
@@ -17,14 +18,13 @@ interface NextActionGroupProps {
 export const NextActionGroup: React.FC<NextActionGroupProps> = ({
   status,
   currentAction,
-  onCheckIn,
-  onCancel,
+  isLoading = false,
+  onStatusChange,
   onStartConsultation,
   onGoToBilling,
 }) => {
   const t = useT();
 
-  // في حالة اكتمال الزيارة أو كون المريض في الكشف
   if (status === "Completed" || status === "In Consultation") {
     return (
       <span className="px-2 text-[13px] font-medium text-gray-400">
@@ -40,16 +40,17 @@ export const NextActionGroup: React.FC<NextActionGroupProps> = ({
         <ActionButton
           label={t("st_Scheduled")}
           variant={currentAction === "Scheduled" ? "secondary" : "ghost"}
+          onClick={() => onStatusChange?.("Scheduled")}
         />
         <ActionButton
           label={t("act_checkin")}
           variant={currentAction === "Check-in" ? "primary" : "ghost"}
-          onClick={onCheckIn}
+          onClick={() => onStatusChange?.("Checked-In")}
         />
         <ActionButton
           label={t("act_cancel")}
           variant={currentAction === "Cancel" ? "danger" : "ghost"}
-          onClick={onCancel}
+          onClick={() => onStatusChange?.("Cancelled")}
         />
       </div>
 

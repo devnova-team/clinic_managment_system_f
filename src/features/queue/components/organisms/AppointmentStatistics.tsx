@@ -7,10 +7,12 @@ import { StatItem } from "@/features/owner/types/owner.types";
 
 interface AppointmentStatisticsProps {
   stats?: StatItem[];
+  isLoading?: boolean;
 }
 
 export const AppointmentStatistics: React.FC<AppointmentStatisticsProps> = ({
   stats = QUEUE_STATS_DATA,
+  isLoading = false,
 }) => {
   // أول 4 حالات: Scheduled, Checked-In, In Consultation, Completed
   const mainStats = stats.slice(0, 4);
@@ -23,7 +25,9 @@ export const AppointmentStatistics: React.FC<AppointmentStatisticsProps> = ({
   };
 
   return (
-    <section className="flex w-full flex-col gap-[14px]">
+    <section
+      className={`flex w-full flex-col gap-[14px] ${isLoading ? "animate-pulse opacity-70" : ""}`}
+    >
       {/* 1. Main 4 Cards Grid */}
       <div className="grid w-full grid-cols-1 gap-[14px] sm:grid-cols-2 lg:grid-cols-4">
         {mainStats.map((stat) => (
@@ -31,7 +35,11 @@ export const AppointmentStatistics: React.FC<AppointmentStatisticsProps> = ({
             key={stat.label}
             label={stat.label}
             value={stat.value}
-            description={stat.descriptionKey ?? (stat as { description?: string }).description ?? ""}
+            description={
+              stat.descriptionKey ??
+              (stat as { description?: string }).description ??
+              ""
+            }
           />
         ))}
       </div>
