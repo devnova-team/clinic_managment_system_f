@@ -1,33 +1,29 @@
 import React from "react";
 import PatientInfo from "../molecules/PatientInfo";
-import { Appointment } from "@/features/owner/types/owner.types";
+import { Appointment, StatusType } from "@/features/owner/types/owner.types";
 import StatusBadge from "../atoms/StatusBadge";
 import ProgressBar from "@/components/atoms/ProgressBar";
 import NextActionGroup from "../molecules/NextActionGroup";
 
-
-
 interface QueueRowProps {
   data: Appointment;
-  onCheckIn?: () => void;
-  onCancel?: () => void;
+  isLoading?: boolean;
+  onStatusChange?: (newStatus: StatusType) => void;
   onStartConsultation?: () => void;
   onGoToBilling?: () => void;
 }
 
 export const QueueRow: React.FC<QueueRowProps> = ({
   data,
-  onCheckIn,
-  onCancel,
+  isLoading = false,
+  onStatusChange,
   onStartConsultation,
   onGoToBilling,
 }) => {
   return (
     <div className="grid grid-cols-[70px_200px_150px_140px_120px_1fr] items-center gap-4 px-7 py-3.5 transition-colors hover:bg-gray-50/60">
       {/* 1. Time */}
-      <span className="text-sm font-semibold text-gray-600">
-        {data.time}
-      </span>
+      <span className="text-sm font-semibold text-gray-600">{data.time}</span>
 
       {/* 2. Patient Info */}
       <PatientInfo
@@ -60,8 +56,8 @@ export const QueueRow: React.FC<QueueRowProps> = ({
         <NextActionGroup
           status={data.status}
           currentAction={data.action}
-          onCheckIn={onCheckIn}
-          onCancel={onCancel}
+          isLoading={isLoading}
+          onStatusChange={onStatusChange}
           onStartConsultation={onStartConsultation}
           onGoToBilling={onGoToBilling}
         />
